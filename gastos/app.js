@@ -1,595 +1,971 @@
-/* Minha Grana — controle de gastos pessoal.
- * Os dados ficam no aparelho (localStorage) e, se configurado,
- * sincronizam com um arquivo JSON num repositório PRIVADO do GitHub.
+/* Minha Grana v2 — controle financeiro em modo jogo.
+ * Dados: localStorage deste aparelho (+ sincronização opcional com um repo PRIVADO do GitHub).
+ * Nada pessoal fica no código publicado.
  */
-(() => {
-  'use strict';
+const LS = 'grana.v2';
+const LS_DEMO = 'grana.v2.demo';
+const LS_MODE = 'grana.mode';
+const LS_SYNC = 'grana.sync.v1';
+const LS_PIN = 'grana.pin';
+const LS_SEEN = 'grana.seenBadges';
+const DATA_PATH = 'gastos.json';
+const DEFAULT_OWNER = 'otavio17', DEFAULT_REPO = 'meus-gastos-dados';
+const LISTS = ['expenses', 'categories', 'bills', 'cards', 'debts', 'dreams', 'incomes', 'pays', 'events'];
+const ACCENTS = ['#3b5bfd', '#7c5cff', '#12a571', '#f97316', '#e5487a', '#151826'];
 
-  const LS_DATA = 'grana.data.v1';
-  const LS_SYNC = 'grana.sync.v1';
-  const DEFAULT_OWNER = 'otavio17';
-  const DEFAULT_REPO = 'meus-gastos-dados';
-  const DATA_PATH = 'gastos.json';
+// ---------------- utils ----------------
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const now = () => Date.now();
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pad = (n) => String(n).padStart(2, '0');
+const BRL = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
+const money = (c) => BRL.format((c || 0) / 100);
+const moneyShort = (c) => { const v = (c || 0) / 100; return Math.abs(v) >= 10000 ? 'R$ ' + (v / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' mil' : money(c).replace(/,00$/, ''); };
+const parseMoney = (s) => {
+  s = String(s ?? '').replace(/[R$\s]/g, '');
+  if (!s) return NaN;
+  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  else if ((s.match(/\./g) || []).length > 1) s = s.replace(/\./g, '');
+  const v = Number(s); return Number.isFinite(v) ? Math.round(v * 100) : NaN;
+};
+const toInput = (c) => (c ? (c / 100).toFixed(2).replace('.', ',') : '');
+const dstr = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const today = () => dstr(new Date());
+const parseD = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d || 1); };
+const ymOf = (s) => s.slice(0, 7);
+const ymAdd = (ym, n) => { const [y, m] = ym.split('-').map(Number); const d = new Date(y, m - 1 + n, 1); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; };
+const daysIn = (ym) => { const [y, m] = ym.split('-').map(Number); return new Date(y, m, 0).getDate(); };
+const dayOf = (ym, d) => `${ym}-${pad(Math.min(d, daysIn(ym)))}`;
+const diffDays = (a, b) => Math.round((parseD(a) - parseD(b)) / 864e5);
+const MES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+const MES3 = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+const DOW = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+const DOWL = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+const ymLabel = (ym) => { const [y, m] = ym.split('-').map(Number); return `${MES[m - 1]} ${y}`; };
+const weekStart = (s = today()) => { const d = parseD(s); const k = (d.getDay() + 6) % 7; d.setDate(d.getDate() - k); return dstr(d); };
 
-  const ACCENTS = ['#c6ff3d', '#ff7a59', '#38e1ff', '#b78cff', '#ffd23d', '#ff4fa3', '#3ddc84'];
+// ---------------- dados ----------------
+const DEFAULT_CATS = [
+  ['mercado', 'Mercado', '#12a571'], ['delivery', 'Delivery / iFood', '#f97316'], ['alimentacao', 'Comer fora', '#f5b82e'],
+  ['transporte', 'Transporte', '#3b82f6'], ['casa', 'Casa e contas', '#64748b'], ['saude', 'Saúde', '#e5487a'],
+  ['remedios', 'Remédios', '#ec4899'], ['lazer', 'Lazer', '#7c5cff'], ['compras', 'Compras', '#0ea5e9'],
+  ['assinaturas', 'Assinaturas', '#8b5cf6'], ['viagem', 'Viagem de trabalho', '#14b8a6'], ['outros', 'Outros', '#94a3b8'],
+];
+function blank() {
+  const d = { v: 2, settings: { nome: 'Minha Grana', apelido: '', accent: ACCENTS[0], updatedAt: 0 } };
+  LISTS.forEach((k) => (d[k] = []));
+  d.categories = DEFAULT_CATS.map(([id, nome, cor], i) => ({ id, nome, cor, ordem: i, updatedAt: 0 }));
+  return d;
+}
+function normalize(d) {
+  const b = blank();
+  const out = { ...b, ...d, settings: { ...b.settings, ...(d.settings || {}) } };
+  LISTS.forEach((k) => { if (!Array.isArray(out[k])) out[k] = []; });
+  b.categories.forEach((c) => { if (!out.categories.some((x) => x.id === c.id)) out.categories.push(c); });
+  out.v = 2;
+  return out;
+}
+function migrateV1() {
+  try {
+    const raw = localStorage.getItem('grana.data.v1'); if (!raw) return null;
+    const o = JSON.parse(raw); const d = blank();
+    const pagMap = { Pix: 'pix', 'Débito': 'debito', Dinheiro: 'dinheiro', Boleto: 'pix', 'Crédito': 'pix', Outro: 'pix' };
+    d.expenses = (o.expenses || []).map((e) => ({ ...e, pag: pagMap[e.pag] || 'pix', parcelas: 1 }));
+    (o.categories || []).forEach((c) => { if (!d.categories.some((x) => x.id === c.id)) d.categories.push({ id: c.id, nome: c.nome, cor: c.cor, ordem: 50, updatedAt: c.updatedAt || 0, deleted: c.deleted }); });
+    if (o.settings) { d.settings.nome = o.settings.nome || d.settings.nome; d.settings.apelido = o.settings.apelido || ''; }
+    return d;
+  } catch { return null; }
+}
 
-  const DEFAULT_CATS = [
-    ['mercado', 'Mercado', '🛒', '#3ddc84'],
-    ['comida', 'Comida & delivery', '🍔', '#ff7a59'],
-    ['transporte', 'Transporte', '🚗', '#38e1ff'],
-    ['casa', 'Casa & contas', '🏠', '#ffd23d'],
-    ['lazer', 'Lazer', '🎮', '#b78cff'],
-    ['saude', 'Saúde', '💊', '#ff4fa3'],
-    ['assinaturas', 'Assinaturas', '📺', '#7aa2ff'],
-    ['compras', 'Compras', '🛍️', '#ffa53d'],
-    ['outros', 'Outros', '✨', '#8b93a1'],
+let mode = localStorage.getItem(LS_MODE) === 'demo' ? 'demo' : 'real';
+let data = loadData();
+function loadData() {
+  try {
+    const raw = localStorage.getItem(mode === 'demo' ? LS_DEMO : LS);
+    if (raw) return normalize(JSON.parse(raw));
+  } catch (e) { console.warn(e); }
+  if (mode === 'demo') return demoData();
+  return migrateV1() || blank();
+}
+let sync = (() => { try { return JSON.parse(localStorage.getItem(LS_SYNC)) || {}; } catch { return {}; } })();
+const saveSync = () => localStorage.setItem(LS_SYNC, JSON.stringify(sync));
+function save(opts = {}) {
+  try { localStorage.setItem(mode === 'demo' ? LS_DEMO : LS, JSON.stringify(data)); }
+  catch (e) { toast('Sem espaço no aparelho. Tente fotos menores.'); }
+  if (!opts.silent && mode === 'real') scheduleSync();
+}
+const live = (k) => data[k].filter((x) => !x.deleted);
+const byId = (k, id) => data[k].find((x) => x.id === id);
+function upsert(k, obj) {
+  obj.updatedAt = now();
+  const i = data[k].findIndex((x) => x.id === obj.id);
+  if (i >= 0) data[k][i] = obj; else data[k].push(obj);
+}
+function remove(k, id) { const o = byId(k, id); if (o) { o.deleted = true; o.updatedAt = now(); } }
+const cat = (id) => data.categories.find((c) => c.id === id) || { id, nome: 'Outros', cor: '#94a3b8' };
+
+// ---------------- jogo: XP, nível, sequência ----------------
+const LEVEL_TITLES = ['Novato', 'Aprendiz', 'Organizador', 'Estrategista', 'Guardião da Grana', 'Mestre das Contas', 'Lenda Financeira'];
+const need = (n) => 150 + (n - 1) * 100;
+function levelInfo(xp) {
+  let n = 1, rest = xp;
+  while (rest >= need(n)) { rest -= need(n); n++; }
+  return { n, cur: rest, need: need(n), title: LEVEL_TITLES[Math.min(n - 1, LEVEL_TITLES.length - 1)] + (n > LEVEL_TITLES.length ? ` ${n}` : '') };
+}
+const totalXP = () => live('events').reduce((a, e) => a + (e.xp || 0), 0);
+function eventDays() { return [...new Set(live('events').map((e) => dstr(new Date(e.t))))].sort(); }
+function streakInfo() {
+  const days = new Set(eventDays());
+  let cur = 0; const d = new Date();
+  if (!days.has(dstr(d))) d.setDate(d.getDate() - 1);
+  while (days.has(dstr(d))) { cur++; d.setDate(d.getDate() - 1); }
+  let best = 0, run = 0, prev = null;
+  [...days].sort().forEach((s) => { run = prev && diffDays(s, prev) === 1 ? run + 1 : 1; best = Math.max(best, run); prev = s; });
+  return { cur, best };
+}
+function addEvent(tipo, xp, { id, ref, x, y, silent } = {}) {
+  const before = levelInfo(totalXP()).n;
+  const ev = { id: id || uid(), t: now(), tipo, xp, ref };
+  const old = byId('events', ev.id);
+  if (old && !old.deleted) return;
+  upsert('events', ev);
+  if (xp > 0 && !silent) floatXP(`+${xp} XP`, x, y);
+  const after = levelInfo(totalXP()).n;
+  if (after > before) setTimeout(() => levelUp(after), 700);
+}
+function dropEvent(id) { const e = byId('events', id); if (e && !e.deleted) { e.deleted = true; e.updatedAt = now(); } }
+
+// ---------------- cálculos ----------------
+const cards = () => live('cards');
+const cardName = (id) => byId('cards', id)?.nome || 'Cartão';
+const isCard = (pag) => !!byId('cards', pag);
+function invoiceYm(card, date) {
+  const venc = card.venc || 10;
+  const fecha = card.fecha || (venc > 7 ? venc - 7 : venc + 24);
+  let ym = ymOf(date);
+  if (parseD(date).getDate() > fecha) ym = ymAdd(ym, 1);
+  if (venc <= fecha) ym = ymAdd(ym, 1);
+  return ym;
+}
+function cardInstallments(cardId) {
+  const card = byId('cards', cardId); if (!card) return [];
+  const out = [];
+  live('expenses').filter((e) => e.pag === cardId).forEach((e) => {
+    const n = Math.max(1, e.parcelas || 1), first = invoiceYm(card, e.data);
+    const per = Math.floor(e.valor / n), last = e.valor - per * (n - 1);
+    for (let i = 0; i < n; i++) out.push({ ym: ymAdd(first, i), valor: i === n - 1 ? last : per, e, i: i + 1, n });
+  });
+  return out;
+}
+function invoice(cardId, ym) {
+  const card = byId('cards', cardId);
+  const manual = card?.manual?.[ym] || 0;
+  return manual + cardInstallments(cardId).filter((p) => p.ym === ym).reduce((a, p) => a + p.valor, 0);
+}
+const payId = (kind, id, date) => `${kind}:${id}:${date}`;
+const isPaid = (pid) => { const p = byId('pays', pid); return p && !p.deleted ? p : null; };
+const debtPaid = (id) => live('pays').filter((p) => p.kind === 'debt' && p.ref === id).reduce((a, p) => a + p.valor, 0);
+const dreamSaved = (id) => live('pays').filter((p) => p.kind === 'dream' && p.ref === id).reduce((a, p) => a + p.valor, 0);
+
+function agenda(ym) {
+  const items = [];
+  live('bills').forEach((b) => {
+    if (b.freq === 'semanal') {
+      for (let d = 1; d <= daysIn(ym); d++) {
+        const ds = `${ym}-${pad(d)}`;
+        if (parseD(ds).getDay() === Number(b.dow ?? 5)) items.push({ kind: 'bill', ref: b, id: b.id, nome: b.nome, valor: b.valor, date: ds, out: true, meta: 'toda ' + DOWL[b.dow ?? 5] });
+      }
+    } else items.push({ kind: 'bill', ref: b, id: b.id, nome: b.nome, valor: b.valor, date: dayOf(ym, b.dia || 1), out: true, meta: b.variavel ? 'valor muda todo mês' : 'fixa' });
+  });
+  cards().forEach((c) => {
+    const v = invoice(c.id, ym);
+    if (v > 0) items.push({ kind: 'card', ref: c, id: c.id, nome: `Fatura ${c.nome}`, valor: v, date: dayOf(ym, c.venc || 10), out: true, meta: c.tipo === 'credito' ? 'crédito' : 'cartão' });
+  });
+  live('debts').forEach((d) => {
+    if (!d.parcela || !d.dia) return;
+    const left = d.total - debtPaid(d.id);
+    const pid = payId('debt', d.id, dayOf(ym, d.dia));
+    if (left <= 0 && !isPaid(pid)) return;
+    const paidRec = isPaid(pid);
+    items.push({ kind: 'debt', ref: d, id: d.id, nome: d.nome, valor: paidRec ? paidRec.valor : Math.min(d.parcela, left), date: dayOf(ym, d.dia), out: true, meta: 'parcela de chefão', boss: true });
+  });
+  live('incomes').forEach((i) => {
+    if (i.tipo === 'fixo') items.push({ kind: 'inc', ref: i, id: i.id, nome: i.nome, valor: i.valor, date: dayOf(ym, i.dia || 5), out: false, meta: 'entrada fixa' });
+    else if (i.data && ymOf(i.data) === ym && i.status !== 'proposta') items.push({ kind: 'extra', ref: i, id: i.id, nome: i.nome, valor: i.valor, date: i.data, out: false, meta: 'extra', paidOverride: i.status === 'recebido' });
+  });
+  const t = today();
+  // não cobra o que venceu antes de você cadastrar (a não ser que já esteja marcado ou seja fatura informada à mão)
+  const kept = items.filter((it) => {
+    const c = it.ref.createdAt; if (!c || it.kind === 'extra') return true;
+    if (it.kind === 'card' && it.ref.manual?.[ym]) return true;
+    return it.date >= dstr(new Date(c)) || isPaid(payId(it.kind, it.id, it.date));
+  });
+  items.length = 0; items.push(...kept);
+  items.forEach((it) => {
+    it.pid = payId(it.kind, it.id, it.date);
+    it.paid = it.kind === 'extra' ? it.paidOverride : !!isPaid(it.pid);
+    it.status = it.paid ? 'done' : it.date < t ? 'late' : it.date === t ? 'today' : diffDays(it.date, t) <= 3 ? 'soon' : 'later';
+  });
+  return items.sort((a, b) => a.date.localeCompare(b.date) || (b.out - a.out));
+}
+function monthSummary(ym) {
+  const ag = agenda(ym);
+  const inc = ag.filter((i) => !i.out).reduce((a, i) => a + i.valor, 0);
+  const outAg = ag.filter((i) => i.out).reduce((a, i) => a + i.valor, 0);
+  const cash = live('expenses').filter((e) => ymOf(e.data) === ym && !isCard(e.pag) && !e.reemb).reduce((a, e) => a + e.valor, 0);
+  const debtsExtra = live('pays').filter((p) => p.kind === 'debt' && p.date && ymOf(p.date) === ym && !p.id.startsWith('debt:')).reduce((a, p) => a + p.valor, 0);
+  const dreams = live('pays').filter((p) => p.kind === 'dream' && p.date && ymOf(p.date) === ym).reduce((a, p) => a + p.valor, 0);
+  const out = outAg + cash + debtsExtra;
+  return { inc, outAg, cash, debtsExtra, dreams, out, sobra: inc - out - dreams, ag };
+}
+function debtsSorted() {
+  const score = (d) => (d.serasa ? 0 : 10) + (d.urgente ? 0 : 5) + ({ pessoa: 1, juros: 2, banco: 3, loja: 3, emprestimo: 4, outro: 4 }[d.tipo] ?? 4);
+  return live('debts').map((d) => ({ ...d, pago: debtPaid(d.id) })).sort((a, b) => {
+    const da = a.pago >= a.total, db = b.pago >= b.total;
+    if (da !== db) return da ? 1 : -1;
+    return score(a) - score(b) || (a.total - a.pago) - (b.total - b.pago);
+  });
+}
+function bossHpRatio() {
+  const ds = live('debts'); const tot = ds.reduce((a, d) => a + d.total, 0);
+  if (!tot) return 1;
+  return Math.max(0, ds.reduce((a, d) => a + Math.max(0, d.total - debtPaid(d.id)), 0) / tot);
+}
+function dreamRatio() {
+  const ds = live('dreams'); const meta = ds.reduce((a, d) => a + d.meta, 0);
+  return meta ? Math.min(1, ds.reduce((a, d) => a + Math.min(d.meta, dreamSaved(d.id)), 0) / meta) : 0;
+}
+const fmtDay = (s) => { const d = parseD(s); const k = diffDays(s, today()); return k === 0 ? 'hoje' : k === 1 ? 'amanhã' : k === -1 ? 'ontem' : `${DOW[d.getDay()]}, ${d.getDate()}/${pad(d.getMonth() + 1)}`; };
+
+function missions() {
+  const t = today(), ym = ymOf(t);
+  const ag = [...agenda(ymAdd(ym, -1)), ...agenda(ym), ...agenda(ymAdd(ym, 1))].filter((i) => !i.paid && i.out && diffDays(i.date, t) <= 3 && diffDays(i.date, t) >= -45);
+  const ms = [];
+  const rank = (i) => (i.boss && (i.ref.serasa || i.ref.urgente) ? 0 : 1);
+  ag.filter((i) => i.status === 'late').sort((a, b) => a.date.localeCompare(b.date)).forEach((i) => ms.push({ p: rank(i) ? 2 : 0, kind: 'pay', it: i, titulo: `Pagar ${i.nome}`, sub: `Atrasada desde ${fmtDay(i.date)}. Quanto antes, menos juros.`, urgent: true }));
+  debtsSorted().filter((d) => d.pago < d.total && (d.serasa || d.urgente) && !(d.parcela && d.dia)).forEach((d) => ms.push({ p: d.serasa ? 1 : 2.5, kind: 'attack', d, titulo: `Atacar o chefão ${d.nome}`, sub: d.serasa ? 'Está no Serasa. Pagar começa a limpar seu nome.' : 'Marcado como urgente.', urgent: true }));
+  ag.filter((i) => i.status === 'today').forEach((i) => ms.push({ p: 1.5, kind: 'pay', it: i, titulo: `Pagar ${i.nome}`, sub: 'Vence hoje. Pagando hoje não tem multa.', urgent: true }));
+  ag.filter((i) => i.status === 'soon').forEach((i) => ms.push({ p: 3, kind: 'pay', it: i, titulo: `Pagar ${i.nome}`, sub: `Vence ${fmtDay(i.date)}.` }));
+  ms.sort((a, b) => a.p - b.p);
+  const reemb = live('expenses').filter((e) => e.reemb && !e.reembOk);
+  if (reemb.length) ms.push({ kind: 'reemb', titulo: 'Cobrar reembolso da empresa', sub: `${reemb.length} gasto(s) esperando: ${money(reemb.reduce((a, e) => a + e.valor, 0))}.` });
+  if (!live('expenses').some((e) => e.data === t)) ms.push({ kind: 'add', titulo: 'Lançar os gastos de hoje', sub: 'Leva 10 segundos e mantém sua sequência.' });
+  const dr = live('dreams').find((d) => dreamSaved(d.id) < d.meta);
+  if (dr) ms.push({ kind: 'dream', d: dr, titulo: `Guardar um pouco pro sonho ${dr.nome}`, sub: `Faltam ${money(dr.meta - dreamSaved(dr.id))}.` });
+  return ms;
+}
+
+function challenges() {
+  const ws = weekStart(), we = dstr(new Date(parseD(ws).getTime() + 6 * 864e5 + 3600e3));
+  const inWeek = (s) => s >= ws && s <= we;
+  const cday = (e) => dstr(new Date(e.createdAt || parseD(e.data)));
+  const days = new Set(live('expenses').filter((e) => inWeek(cday(e))).map(cday)).size;
+  const paidOnTime = live('pays').filter((p) => ['bill', 'card', 'debt'].includes(p.kind) && p.date && inWeek(p.date) && p.onTime).length;
+  const deliv = live('expenses').filter((e) => inWeek(e.data) && e.cat === 'delivery').length;
+  const saved = live('pays').filter((p) => p.kind === 'dream' && p.date && inWeek(p.date)).reduce((a, p) => a + p.valor, 0);
+  const hits = live('pays').filter((p) => p.kind === 'debt' && p.date && inWeek(p.date)).length;
+  const isSunday = new Date().getDay() === 0;
+  const list = [
+    { key: 'lancar', nome: 'Lançar gastos em 5 dias diferentes', prog: Math.min(days, 5), max: 5, txt: `${Math.min(days, 5)}/5`, xp: 80, done: days >= 5, cor: '#3b5bfd', bg: '#eef1ff' },
+    { key: 'emdia', nome: 'Pagar 3 contas até o vencimento', prog: Math.min(paidOnTime, 3), max: 3, txt: `${Math.min(paidOnTime, 3)}/3`, xp: 100, done: paidOnTime >= 3, cor: '#12a571', bg: '#e6f6ef' },
+    { key: 'delivery', nome: 'Delivery no máximo 2x na semana', prog: Math.max(0, 2 - deliv), max: 2, txt: deliv > 2 ? '✕' : `${deliv}/2`, xp: 60, done: deliv <= 2 && isSunday, fail: deliv > 2, cor: '#f97316', bg: '#fff1e6', hint: deliv > 2 ? 'passou esta semana, segunda tem outra chance' : !isSunday ? 'segura até domingo pra resgatar' : '' },
+    { key: 'sonho', nome: 'Guardar R$ 100 pros sonhos', prog: Math.min(saved, 10000), max: 10000, txt: saved >= 10000 ? '100' : String(Math.floor(saved / 100)), xp: 70, done: saved >= 10000, cor: '#d39314', bg: '#fff5d9' },
+    { key: 'chefao', nome: 'Dar pelo menos 1 golpe num chefão', prog: Math.min(hits, 1), max: 1, txt: `${Math.min(hits, 1)}/1`, xp: 50, done: hits >= 1, cor: '#7c5cff', bg: '#f1edff' },
   ];
+  list.forEach((c) => { c.id = `chal:${ws}:${c.key}`; const e = byId('events', c.id); c.claimed = !!(e && !e.deleted); });
+  return list;
+}
+function badges() {
+  const st = streakInfo(), lv = levelInfo(totalXP()).n;
+  const onTime = live('pays').filter((p) => p.onTime && p.kind !== 'debt').length;
+  const dead = live('debts').filter((d) => d.total > 0 && debtPaid(d.id) >= d.total);
+  const ps = monthSummary(ymAdd(ymOf(today()), -1));
+  return [
+    { id: 'primeiro', nome: 'Primeiro passo', sub: 'lançou um gasto', ok: live('expenses').length > 0, s: '1º' },
+    { id: 'seq7', nome: '7 dias seguidos', sub: `recorde: ${st.best}`, ok: st.best >= 7, s: '7d' },
+    { id: 'emdia10', nome: 'Pontual', sub: `${Math.min(onTime, 10)}/10 em dia`, ok: onTime >= 10, s: '10' },
+    { id: 'chefao', nome: 'Caçador', sub: 'derrotou um chefão', ok: dead.length > 0, s: 'KO' },
+    { id: 'nomelimpo', nome: 'Nome limpo', sub: 'quitou dívida do Serasa', ok: dead.some((d) => d.serasa), s: 'OK' },
+    { id: 'sonhador', nome: 'Sonhador', sub: 'criou um sonho', ok: live('dreams').length > 0, s: '★' },
+    { id: 'meio', nome: 'Meio caminho', sub: 'sonho em 50%', ok: live('dreams').some((d) => dreamSaved(d.id) >= d.meta / 2), s: '½' },
+    { id: 'azul', nome: 'Mês no azul', sub: 'fechou o mês sobrando', ok: ps.inc > 0 && ps.sobra > 0, s: '+' },
+    { id: 'nivel5', nome: 'Nível 5', sub: 'chegou lá', ok: lv >= 5, s: 'V' },
+    { id: 'reemb', nome: 'Cobrador', sub: 'recebeu reembolso', ok: live('expenses').some((e) => e.reembOk), s: 'R$' },
+  ];
+}
+function quests() {
+  return [
+    { id: 'q:entradas', nome: 'Cadastrar o que entra (salário PJ, extras)', ok: live('incomes').length > 0, tab: 'entradas', xp: 40 },
+    { id: 'q:contas', nome: 'Cadastrar as contas fixas (aluguel, luz, psicólogo…)', ok: live('bills').length > 0, tab: 'contas', xp: 40 },
+    { id: 'q:cartoes', nome: 'Cadastrar seus cartões e créditos', ok: live('cards').length > 0, tab: 'cartoes', xp: 40 },
+    { id: 'q:chefoes', nome: 'Encarar os chefões (dívidas)', ok: live('debts').length > 0, tab: 'chefoes', xp: 40 },
+    { id: 'q:sonhos', nome: 'Criar seu primeiro sonho com foto', ok: live('dreams').length > 0, tab: 'sonhos', xp: 40 },
+  ];
+}
+function checkQuests() { quests().forEach((q) => { if (q.ok) addEvent('quest', q.xp, { id: q.id }); }); }
 
-  // ---------- utils ----------
-  const $ = (s) => document.querySelector(s);
-  const now = () => Date.now();
-  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-  const BRL = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
-  const BRL0 = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
-  const money = (c) => BRL.format((c || 0) / 100);
-  const money0 = (c) => BRL0.format(Math.round((c || 0) / 100));
-  const short = (c) => {
-    const v = (c || 0) / 100;
-    if (v >= 1000) return 'R$' + (v / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + 'k';
-    return 'R$' + Math.round(v);
-  };
-  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
-  const pad = (n) => String(n).padStart(2, '0');
-  const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
-  const monthKey = (y, m) => `${y}-${pad(m + 1)}`;
-  const parseMoney = (s) => {
-    s = String(s || '').replace(/[R$\s]/g, '');
-    if (!s) return NaN;
-    if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
-    else if ((s.match(/\./g) || []).length > 1) s = s.replace(/\./g, '');
-    const v = Number(s);
-    return Number.isFinite(v) ? Math.round(v * 100) : NaN;
-  };
-  const centsToInput = (c) => (c / 100).toFixed(2).replace('.', ',');
-  const MONTHS = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
-  const MONTHS_S = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
-  const WEEK = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+// ---------------- efeitos ----------------
+let toastT;
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2600); }
+let lastPt = { x: innerWidth / 2, y: innerHeight / 2 };
+addEventListener('pointerdown', (e) => { lastPt = { x: e.clientX, y: e.clientY }; }, true);
+function floatXP(txt, x = lastPt.x, y = lastPt.y) {
+  const el = document.createElement('div'); el.className = 'float-xp'; el.textContent = txt;
+  el.style.left = x + 'px'; el.style.top = (y - 20) + 'px';
+  document.body.appendChild(el); setTimeout(() => el.remove(), 1400);
+}
+const fx = $('#fx'), fctx = fx.getContext('2d'); let parts = [], fxOn = false;
+function confetti(n = 120, colors = ['#3b5bfd', '#f5b82e', '#12a571', '#e5487a', '#7c5cff']) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const dpr = Math.min(devicePixelRatio || 1, 2); fx.width = innerWidth * dpr; fx.height = innerHeight * dpr; fctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  for (let i = 0; i < n; i++) parts.push({ x: lastPt.x, y: lastPt.y, vx: (Math.random() - .5) * 14, vy: -Math.random() * 14 - 4, r: Math.random() * 6 + 4, c: colors[i % colors.length], a: Math.random() * 6, va: (Math.random() - .5) * .4, life: 120 + Math.random() * 40 });
+  if (!fxOn) { fxOn = true; requestAnimationFrame(tick); }
+}
+function tick() {
+  fctx.clearRect(0, 0, innerWidth, innerHeight);
+  parts = parts.filter((p) => p.life-- > 0 && p.y < innerHeight + 40);
+  parts.forEach((p) => { p.vy += .42; p.vx *= .99; p.x += p.vx; p.y += p.vy; p.a += p.va; fctx.save(); fctx.translate(p.x, p.y); fctx.rotate(p.a); fctx.fillStyle = p.c; fctx.globalAlpha = Math.min(1, p.life / 40); fctx.fillRect(-p.r / 2, -p.r / 4, p.r, p.r / 2); fctx.restore(); });
+  if (parts.length) requestAnimationFrame(tick); else { fxOn = false; fctx.clearRect(0, 0, innerWidth, innerHeight); }
+}
+function levelUp(n) {
+  const li = levelInfo(totalXP());
+  const el = document.createElement('div'); el.className = 'levelup';
+  el.innerHTML = `<div class="levelup-box"><div class="lvl-big">${n}</div><h2>Subiu de nível!</h2><p class="muted">Agora você é <b>${esc(li.title)}</b>.</p><button class="btn primary">Bora!</button></div>`;
+  document.body.appendChild(el);
+  lastPt = { x: innerWidth / 2, y: innerHeight / 2 }; confetti(180);
+  el.addEventListener('click', () => el.remove());
+}
 
-  let toastT;
-  function toast(msg) {
-    const t = $('#toast');
-    t.textContent = msg;
-    t.classList.add('show');
-    clearTimeout(toastT);
-    toastT = setTimeout(() => t.classList.remove('show'), 2400);
+// ---------------- render ----------------
+const views = { qg: renderQG, contas: renderContas, cartoes: renderCartoes, chefoes: renderChefoes, sonhos: renderSonhos, entradas: renderEntradas };
+let tab = 'qg';
+let calYm = ymOf(today()), calSel = null;
+const seenBadges = new Set(JSON.parse(localStorage.getItem(LS_SEEN) || '[]'));
+let firstRender = true;
+
+function shade(hex, k) { const n = parseInt(hex.slice(1), 16); const f = (c) => Math.max(0, Math.min(255, Math.round(k < 0 ? c * (1 + k) : c + (255 - c) * k))); return '#' + [n >> 16, (n >> 8) & 255, n & 255].map(f).map((c) => c.toString(16).padStart(2, '0')).join(''); }
+
+function render() {
+  const s = data.settings;
+  document.documentElement.style.setProperty('--acc', s.accent);
+  document.documentElement.style.setProperty('--acc-d', shade(s.accent, -0.22));
+  document.documentElement.style.setProperty('--acc-l', shade(s.accent, 0.9));
+  const xp = totalXP(), li = levelInfo(xp), st = streakInfo();
+  $('#lvlNum').textContent = li.n;
+  $('#lvlRing').style.setProperty('--p', Math.round(li.cur / li.need * 100) + '%');
+  $('#lvlTitle').textContent = li.title;
+  const h = new Date().getHours();
+  $('#hello').textContent = `${h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite'}${s.apelido ? ', ' + s.apelido : ''}`;
+  $('#xpTxt').textContent = `${li.cur} / ${li.need} XP · nível ${li.n}`;
+  $('#xpFill').style.width = (li.cur / li.need * 100) + '%';
+  $('#streakN').textContent = st.cur;
+  document.title = s.nome || 'Minha Grana';
+  document.body.dataset.tab = tab;
+  $$('#tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab));
+  $('#main').innerHTML = (mode === 'demo' ? `<div class="card" style="margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;background:#fff5d9"><span><b>Modo exemplo.</b> Esses dados são de mentira, só pra você ver como funciona.</span><button class="btn sm dark" data-act="exit-demo">Usar com meus dados</button></div>` : '') + views[tab]();
+  bindTilt();
+  if (world) {
+    const ag = agenda(ymOf(today()));
+    world.update({ billsDue: ag.filter((i) => i.out && !i.paid && ['today', 'soon', 'late'].includes(i.status)).length, billsLate: ag.filter((i) => i.out && i.status === 'late').length, bossHp: bossHpRatio(), dreamPct: dreamRatio(), cards: cards().length || 3, accent: s.accent });
   }
-
-  // ---------- state ----------
-  function freshData() {
-    const t = now();
-    return {
-      v: 1,
-      expenses: [],
-      categories: DEFAULT_CATS.map(([id, nome, emoji, cor], i) => ({ id, nome, emoji, cor, ordem: i, updatedAt: 0 })),
-      settings: { nome: 'Minha Grana', apelido: 'Otávio', emoji: '💸', accent: ACCENTS[0], tema: 'dark', orcamento: 0, updatedAt: 0 },
-      createdAt: t,
-    };
+  const fresh = badges().filter((b) => b.ok && !seenBadges.has(b.id));
+  if (fresh.length) {
+    fresh.forEach((b) => seenBadges.add(b.id)); localStorage.setItem(LS_SEEN, JSON.stringify([...seenBadges]));
+    if (!firstRender && fresh.length < 4) setTimeout(() => { toast(`Conquista desbloqueada: ${fresh.map((b) => b.nome).join(', ')}`); confetti(90, ['#f5b82e', '#ffe38f', '#d39314']); }, 400);
   }
+  firstRender = false;
+}
+const sectionHead = (t, p, btn) => `<div class="page-h"><div><h1>${t}</h1>${p ? `<p>${p}</p>` : ''}</div>${btn || ''}</div>`;
 
-  function load() {
-    try {
-      const raw = localStorage.getItem(LS_DATA);
-      if (raw) {
-        const d = JSON.parse(raw);
-        const base = freshData();
-        return { ...base, ...d, settings: { ...base.settings, ...(d.settings || {}) } };
-      }
-    } catch (e) { console.warn(e); }
-    return freshData();
+function renderQG() {
+  const t = today(), ym = ymOf(t), sm = monthSummary(ym), ms = missions(), q = quests(), qDone = q.filter((x) => x.ok).length;
+  const m = ms[0];
+  let mission;
+  if (!m) mission = `<div class="mission"><span class="kicker">Missão de agora</span><h3>Tudo em dia por aqui</h3><p>Nenhuma conta pra hoje. Que tal guardar algo pros sonhos?</p><div class="mission-actions"><a class="btn white" href="#sonhos">Ver sonhos</a></div></div>`;
+  else {
+    const btn = m.kind === 'pay' ? `<button class="btn ${m.urgent ? 'red' : 'primary'}" data-act="pay" data-pid="${esc(m.it.pid)}">Paguei! +XP</button>`
+      : m.kind === 'attack' ? `<button class="btn red" data-act="attack" data-id="${esc(m.d.id)}">Atacar</button>`
+        : m.kind === 'add' ? `<button class="btn primary" data-act="add">Lançar agora</button>`
+          : m.kind === 'reemb' ? `<a class="btn primary" href="#entradas">Ver reembolsos</a>`
+            : `<button class="btn gold" data-act="deposit" data-id="${esc(m.d.id)}">Guardar</button>`;
+    const val = m.it ? `<span class="val num">${money(m.it.valor)}</span>` : m.kind === 'attack' ? `<span class="val num">${money(m.d.total - m.d.pago)}</span>` : '';
+    mission = `<div class="mission ${m.urgent ? 'urgent' : ''}"><span class="kicker">Missão de agora · foca só nessa</span><h3>${esc(m.titulo)}</h3><p>${esc(m.sub)}</p><div class="mission-actions">${btn}${val}</div>
+      ${ms.length > 1 ? `<div class="next-up">${ms.slice(1, 3).map((x) => `<div><span>Depois: ${esc(x.titulo)}</span><span>${x.it ? money(x.it.valor) : ''}</span></div>`).join('')}</div>` : ''}</div>`;
   }
-
-  let data = load();
-  let sync = (() => { try { return JSON.parse(localStorage.getItem(LS_SYNC)) || {}; } catch { return {}; } })();
-  const view = { y: new Date().getFullYear(), m: new Date().getMonth(), filterCat: null, q: '' };
-
-  function save({ silent } = {}) {
-    localStorage.setItem(LS_DATA, JSON.stringify(data));
-    if (!silent) scheduleSync();
+  const ch = challenges();
+  const chHtml = ch.map((c) => `<div class="chal ${c.claimed ? 'done' : ''}"><div class="chal-ico" style="background:${c.bg};color:${c.cor}">${c.claimed ? '✓' : esc(c.txt)}</div><div><div style="font-weight:600">${esc(c.nome)}</div><div class="bar"><i style="width:${c.fail ? 100 : Math.round(c.prog / c.max * 100)}%;background:${c.fail ? '#e5484d' : c.cor}"></i></div>${c.hint ? `<div class="small muted" style="margin-top:3px">${c.hint}</div>` : ''}</div>${c.claimed ? `<span class="pill green">feito</span>` : c.done ? `<button class="btn sm gold" data-act="claim" data-id="${c.id}" data-xp="${c.xp}">+${c.xp} XP</button>` : `<span class="xp-tag">+${c.xp} XP</span>`}</div>`).join('');
+  const bd = badges();
+  const onboarding = qDone < q.length ? `<section class="card span-12 tilt"><h2>Comece sua aventura <span class="muted">${qDone}/${q.length} · cada uma vale +40 XP</span></h2><div class="list">${q.map((x) => `<a class="row click" href="#${x.tab}" style="text-decoration:none;color:inherit;grid-template-columns:34px minmax(0,1fr) auto"><span class="check ${x.ok ? 'on' : ''}">✓</span><span class="r-name" style="white-space:normal">${esc(x.nome)}</span><span class="xp-tag">${x.ok ? 'feito' : '+40 XP'}</span></a>`).join('')}</div>${mode === 'real' && !live('bills').length && !live('debts').length ? `<p class="small muted" style="margin:12px 0 0">Quer ver antes como fica cheio? <button class="link-btn" data-act="enter-demo">Abrir modo exemplo</button></p>` : ''}</section>` : '';
+  const catSpend = {};
+  live('expenses').filter((e) => ymOf(e.data) === ym && !e.reemb).forEach((e) => { catSpend[e.cat] = (catSpend[e.cat] || 0) + e.valor; });
+  const cs = Object.entries(catSpend).sort((a, b) => b[1] - a[1]); const csMax = cs[0]?.[1] || 1;
+  const recent = live('expenses').sort((a, b) => b.data.localeCompare(a.data) || (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 6);
+  return `<div class="view">
+    ${onboarding}
+    <section class="span-7">${mission}</section>
+    <section class="card span-5 tilt"><h2>Sobra prevista em ${MES[new Date().getMonth()]}</h2>
+      <div class="big num ${sm.sobra < 0 ? 'neg' : ''}">${money(sm.sobra)}</div>
+      <div class="small muted" style="margin-top:6px">${sm.inc ? 'Entradas menos contas, faturas, parcelas, gastos à vista e o que foi pros sonhos.' : 'Cadastre suas entradas pra ver quanto sobra.'}</div>
+      <div class="stat-grid">
+        <div class="stat"><span>Entra</span><b class="pos">${moneyShort(sm.inc)}</b></div>
+        <div class="stat"><span>Contas e faturas</span><b>${moneyShort(sm.outAg)}</b></div>
+        <div class="stat"><span>Gastos à vista</span><b>${moneyShort(sm.cash + sm.debtsExtra)}</b></div>
+        <div class="stat"><span>Pros sonhos</span><b>${moneyShort(sm.dreams)}</b></div>
+      </div></section>
+    <section class="card span-7 tilt"><h2>Desafios da semana <span class="muted">renova toda segunda</span></h2>${chHtml}</section>
+    <section class="card span-5 tilt"><h2>Gastos do mês por categoria</h2>${cs.length ? `<div class="list">${cs.slice(0, 6).map(([id, v]) => `<div><div style="display:flex;justify-content:space-between;font-size:14px;font-weight:600;margin-bottom:4px"><span>${esc(cat(id).nome)}</span><span class="num">${money(v)}</span></div><div class="bar"><i style="width:${(v / csMax * 100).toFixed(1)}%;background:${esc(cat(id).cor)}"></i></div></div>`).join('')}</div>` : `<div class="empty"><b>Nada lançado ainda</b>Toque no + pra lançar seu primeiro gasto.</div>`}</section>
+    <section class="card span-7 tilt"><h2>Conquistas <span class="muted">${bd.filter((b) => b.ok).length}/${bd.length}</span></h2><div class="badges">${bd.map((b) => `<div class="badge ${b.ok ? '' : 'locked'}"><div class="medal">${esc(b.s)}</div><b>${esc(b.nome)}</b><small>${esc(b.sub)}</small></div>`).join('')}</div></section>
+    <section class="card span-5 tilt"><h2>Últimos gastos <button class="link-btn" data-act="add">+ lançar</button></h2>${recent.length ? `<div class="list">${recent.map(expRow).join('')}</div>` : `<div class="empty">Seus gastos aparecem aqui.</div>`}</section>
+  </div>`;
+}
+const CAT_ICONS = {
+  mercado: '<path d="M3 4h2l2.4 10.4a1 1 0 0 0 1 .8h8.8a1 1 0 0 0 1-.8L20 8H6.2"/><circle cx="9" cy="19.5" r="1.3"/><circle cx="17" cy="19.5" r="1.3"/>',
+  delivery: '<path d="M5 8h14l-1.2 11.2a1 1 0 0 1-1 .8H7.2a1 1 0 0 1-1-.8L5 8Z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/>',
+  alimentacao: '<path d="M7 3v8a2 2 0 0 0 2 2v8M11 3v8a2 2 0 0 1-2 2M7 3h4"/><path d="M17 21V3c-2 1.5-3 4-3 7h3"/>',
+  transporte: '<path d="M5 16V11l2-5h10l2 5v5H5Z"/><path d="M5 11h14"/><circle cx="8" cy="17.5" r="1.5"/><circle cx="16" cy="17.5" r="1.5"/>',
+  casa: '<path d="M4 11 12 4l8 7v9H4v-9Z"/><path d="M10 20v-5h4v5"/>',
+  saude: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10Z"/>',
+  remedios: '<rect x="3.5" y="9" width="17" height="6" rx="3" transform="rotate(-35 12 12)"/><path d="m9.5 8.5 5 7"/>',
+  lazer: '<rect x="3" y="8" width="18" height="10" rx="4"/><path d="M8 11v4M6 13h4"/><circle cx="16" cy="12" r=".8"/><circle cx="17.5" cy="14.5" r=".8"/>',
+  compras: '<path d="M6 7h12l1 13H5L6 7Z"/><path d="M9 10V6a3 3 0 0 1 6 0v4"/>',
+  assinaturas: '<rect x="3" y="5" width="18" height="12" rx="2"/><path d="m10 9 4 2-4 2V9ZM8 20h8"/>',
+  viagem: '<path d="M10 14 3 11l1.5-1.5L11 11l4-5.5c.8-1 2.6-1.7 3.3-1 .7.7 0 2.5-1 3.3L12 12l1.5 6.5L12 20l-3-7"/>',
+  outros: '<circle cx="6" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18" cy="12" r="1.3"/>',
+};
+const catIcon = (id, cor) => `<div class="cat-ico" style="background:${esc(cor)}1f;color:${esc(cor)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${CAT_ICONS[id] || CAT_ICONS.outros}</svg></div>`;
+function expRow(e) {
+  const c = cat(e.cat);
+  const pag = isCard(e.pag) ? cardName(e.pag) + (e.parcelas > 1 ? ` · ${e.parcelas}x` : '') : ({ pix: 'Pix', debito: 'Débito', dinheiro: 'Dinheiro' }[e.pag] || 'Pix');
+  return `<div class="row click" data-act="edit-exp" data-id="${esc(e.id)}">${catIcon(c.id, c.cor)}<div><div class="r-name">${esc(e.desc || c.nome)}</div><div class="r-meta">${fmtDay(e.data)} · ${esc(pag)}${e.reemb ? ` · <span class="pill ${e.reembOk ? 'green' : 'blue'}">${e.reembOk ? 'reembolsado' : 'reembolsável'}</span>` : ''}</div></div><div class="r-val">${money(e.valor)}</div></div>`;
+}
+function agendaRow(it) {
+  const d = parseD(it.date);
+  const pill = it.paid ? `<span class="pill green">${it.out ? 'pago' : 'recebido'}</span>` : it.status === 'late' ? `<span class="pill red">atrasada</span>` : it.status === 'today' ? `<span class="pill blue">hoje</span>` : it.status === 'soon' ? `<span class="pill yellow">${fmtDay(it.date)}</span>` : '';
+  return `<div class="row ${it.paid ? 'done' : it.status === 'late' ? 'late' : it.status === 'today' ? 'today' : ''}">
+    <div class="date-chip"><b>${d.getDate()}</b><small>${DOW[d.getDay()]}</small></div>
+    <div><div class="r-name">${esc(it.nome)}</div><div class="r-meta">${esc(it.meta)} ${pill}</div></div>
+    <div class="r-right"><span class="r-val ${it.out ? '' : 'pos'}">${it.out ? '' : '+'}${money(it.valor)}</span>${it.kind === 'extra' ? '' : `<button class="check ${it.paid ? 'on' : ''}" data-act="pay" data-pid="${esc(it.pid)}" aria-label="${it.paid ? 'Desmarcar' : it.out ? 'Marcar como pago' : 'Marcar como recebido'}">✓</button>`}</div></div>`;
+}
+function renderContas() {
+  const ag = agenda(calYm), t = today();
+  const first = parseD(calYm + '-01').getDay();
+  let cal = DOW.map((w) => `<div class="wd">${w[0].toUpperCase()}</div>`).join('');
+  for (let i = 0; i < first; i++) cal += '<div></div>';
+  for (let d = 1; d <= daysIn(calYm); d++) {
+    const ds = `${calYm}-${pad(d)}`, its = ag.filter((i) => i.date === ds);
+    const dots = its.slice(0, 3).map((i) => `<i style="background:${i.paid ? '#12a571' : !i.out ? '#3b82f6' : i.status === 'late' ? '#e5484d' : '#f5b82e'}"></i>`).join('');
+    cal += `<button class="d ${ds < t ? 'past' : ''} ${ds === t ? 'now' : ''} ${calSel === ds ? 'sel' : ''}" data-act="cal-day" data-d="${ds}">${d}<span class="dots">${dots}</span></button>`;
   }
-  const saveSync = () => localStorage.setItem(LS_SYNC, JSON.stringify(sync));
+  const shown = calSel ? ag.filter((i) => i.date === calSel) : ag;
+  const outs = ag.filter((i) => i.out), paid = outs.filter((i) => i.paid);
+  const totalOut = outs.reduce((a, i) => a + i.valor, 0), paidV = paid.reduce((a, i) => a + i.valor, 0);
+  const bills = live('bills');
+  return `<div class="view">
+    ${sectionHead('Contas', 'Tudo que tem data: contas fixas, faturas, parcelas de chefão e o que entra.', `<button class="btn primary" data-act="new-bill">+ Conta fixa</button>`)}
+    <section class="card span-5 tilt">
+      <h2><button class="link-btn" data-act="cal-prev" aria-label="Mês anterior">‹ ant.</button><span style="text-transform:capitalize">${ymLabel(calYm)}</span><button class="link-btn" data-act="cal-next" aria-label="Próximo mês">próx. ›</button></h2>
+      <div class="cal">${cal}</div>
+      <div class="legend"><span><i style="background:#e5484d"></i>atrasada</span><span><i style="background:#f5b82e"></i>a pagar</span><span><i style="background:#12a571"></i>paga</span><span><i style="background:#3b82f6"></i>entra</span></div>
+      <div style="margin-top:14px"><div style="display:flex;justify-content:space-between;font-size:13px;font-weight:600;margin-bottom:5px"><span>${paid.length} de ${outs.length} pagas</span><span class="num">${money(paidV)} de ${money(totalOut)}</span></div><div class="bar"><i style="width:${totalOut ? paidV / totalOut * 100 : 0}%;background:var(--green)"></i></div></div>
+    </section>
+    <section class="card span-7 tilt"><h2>${calSel ? `Dia ${parseD(calSel).getDate()} <button class="link-btn" data-act="cal-all">ver mês todo</button>` : 'O mês inteiro'}</h2>
+      ${shown.length ? `<div class="list">${shown.map(agendaRow).join('')}</div>` : `<div class="empty"><b>Nada ${calSel ? 'nesse dia' : 'ainda'}</b>${bills.length ? '' : 'Cadastre suas contas fixas e elas se repetem sozinhas todo mês.'}</div>`}
+    </section>
+    <section class="card span-12"><h2>Contas fixas cadastradas <span class="muted">toque pra editar</span></h2>
+      ${bills.length ? `<div class="list">${bills.map((b) => `<div class="row click" data-act="edit-bill" data-id="${esc(b.id)}"><div class="date-chip"><b>${b.freq === 'semanal' ? DOW[b.dow ?? 5] : b.dia}</b><small>${b.freq === 'semanal' ? 'toda' : 'dia'}</small></div><div><div class="r-name">${esc(b.nome)}</div><div class="r-meta">${esc(cat(b.cat).nome)}${b.variavel ? ' · valor variável' : ''}</div></div><div class="r-val">${money(b.valor)}</div></div>`).join('')}</div>` : `<div class="empty"><b>Nenhuma conta fixa ainda</b>Aluguel, condomínio, luz, internet, psicólogo… cadastra uma vez e pronto.</div>`}
+    </section>
+  </div>`;
+}
+const CARD_COLORS = ['#f97316', '#7c5cff', '#3b5bfd', '#e5487a', '#12a571', '#151826'];
+function renderCartoes() {
+  const ym = ymOf(today()), cs = cards();
+  const colOf = (c, i) => c.cor || CARD_COLORS[i % CARD_COLORS.length];
+  const cardHtml = cs.map((c, i) => {
+    const inst = cardInstallments(c.id), col = colOf(c, i);
+    const fat = invoice(c.id, ym), futuro = inst.filter((p) => p.ym > ym).reduce((a, p) => a + p.valor, 0);
+    const pid = payId('card', c.id, dayOf(ym, c.venc || 10)), paid = !!isPaid(pid);
+    const usado = (paid ? 0 : fat) + futuro, disp = c.limite ? c.limite - usado : null;
+    const running = {};
+    inst.filter((p) => p.n > 1 && p.ym >= ym).forEach((p) => { const k = p.e.id; if (!running[k] || p.ym < running[k].ym) running[k] = p; });
+    const parc = Object.values(running);
+    return `<div class="card tilt" style="padding:12px">
+      <div class="cc" style="background:linear-gradient(135deg, ${esc(col)}, ${shade(col, -0.35)})" data-act="edit-card" data-id="${esc(c.id)}" role="button" tabindex="0">
+        <div class="cc-top"><span class="cc-name">${esc(c.nome)}</span><span class="cc-chip"></span></div>
+        <div class="cc-mid"><span>Fatura de ${MES[parseD(ym + '-01').getMonth()]}${paid ? ' · paga' : ''}</span><b class="num">${money(fat)}</b></div>
+        <div class="cc-bot"><span>vence dia ${c.venc || 10}</span><span>${disp !== null ? `livre ${money(disp)}` : c.tipo === 'credito' ? 'crédito' : ''}</span></div>
+      </div>
+      ${c.limite ? `<div style="padding:12px 4px 0"><div class="bar"><i style="width:${Math.min(100, usado / c.limite * 100)}%;background:${usado / c.limite > .85 ? '#e5484d' : esc(col)}"></i></div><div class="small muted" style="margin-top:5px">${Math.round(usado / c.limite * 100)}% do limite comprometido${usado / c.limite > .85 ? ' · evita usar esse' : ''}</div></div>` : ''}
+      ${c.onde ? `<div style="padding:10px 4px 0"><div class="small muted" style="margin-bottom:6px">Onde dá pra usar</div><div class="chips">${c.onde.split(',').map((x) => x.trim()).filter(Boolean).map((x) => `<span class="pill blue">${esc(x)}</span>`).join('')}</div></div>` : ''}
+      ${parc.length ? `<div style="padding:12px 4px 0"><div class="small muted" style="margin-bottom:6px">Parcelinhas rodando</div>${parc.map((p) => `<div style="margin-bottom:8px"><div style="display:flex;justify-content:space-between;font-size:13.5px;font-weight:600;gap:8px"><span>${esc(p.e.desc || cat(p.e.cat).nome)}</span><span class="num">${money(p.valor)}/mês</span></div><div class="bar" style="height:6px;margin:4px 0 2px"><i style="width:${(p.i - 1) / p.n * 100}%"></i></div><div class="small muted">${p.i - 1} de ${p.n} pagas · última em ${MES3[parseD(ymAdd(p.ym, p.n - p.i) + '-01').getMonth()]}</div></div>`).join('')}</div>` : ''}
+      <div style="display:flex;gap:8px;padding:12px 4px 4px;flex-wrap:wrap"><button class="btn sm ${paid ? 'ghost' : 'primary'}" data-act="pay" data-pid="${esc(pid)}">${paid ? 'Fatura paga ✓' : 'Paguei a fatura'}</button><button class="btn sm ghost" data-act="add" data-card="${esc(c.id)}">+ Compra</button></div>
+    </div>`;
+  }).join('');
+  const months = [0, 1, 2, 3, 4, 5].map((k) => ymAdd(ym, k));
+  const tot = months.map((m) => cs.map((c) => invoice(c.id, m)));
+  const mx = Math.max(1, ...tot.map((r) => r.reduce((a, b) => a + b, 0)));
+  const inc = monthSummary(ym).inc;
+  return `<div class="view">
+    ${sectionHead('Cartões e créditos', 'Quanto cada um já comeu dos próximos meses antes de você passar de novo.', `<button class="btn primary" data-act="new-card">+ Cartão ou crédito</button>`)}
+    ${cs.length ? `<section class="span-12"><div class="cc-grid">${cardHtml}</div></section>
+    <section class="card span-12 tilt"><h2>Já comprometido nos próximos meses ${inc ? `<span class="muted">sua entrada: ${moneyShort(inc)}</span>` : ''}</h2>
+      <div class="proj">${months.map((m, i) => { const s = tot[i].reduce((a, b) => a + b, 0); return `<div class="proj-row"><span class="muted" style="font-weight:700">${MES3[parseD(m + '-01').getMonth()]}</span><div class="proj-bar">${tot[i].map((v, j) => `<i style="width:${v / mx * 100}%;background:${esc(colOf(cs[j], j))}"></i>`).join('')}</div><span class="num" style="text-align:right;font-weight:700;${inc && s > inc * .5 ? 'color:#e5484d' : ''}">${money(s)}</span></div>`; }).join('')}</div>
+      <div class="legend">${cs.map((c, j) => `<span><i style="background:${esc(colOf(c, j))}"></i>${esc(c.nome)}</span>`).join('')}</div>
+      <p class="small muted" style="margin:10px 0 0">Antes de parcelar algo novo, olhe aqui. Vermelho = mais da metade da sua entrada já presa em fatura naquele mês.</p>
+    </section>` : `<section class="card span-12"><div class="empty"><b>Nenhum cartão ainda</b>Cadastre seus cartões (Itaú, Nubank…) e créditos que funcionam como cartão. O app calcula fatura, limite livre e parcelas futuras.</div></section>`}
+  </div>`;
+}
+function renderChefoes() {
+  const ds = debtsSorted();
+  const total = ds.reduce((a, d) => a + d.total, 0), left = ds.reduce((a, d) => a + Math.max(0, d.total - d.pago), 0);
+  const dead = ds.filter((d) => d.pago >= d.total).length;
+  const colors = { pessoa: '#f5b82e', juros: '#f97316', banco: '#3b5bfd', loja: '#e5487a', emprestimo: '#7c5cff', outro: '#64748b' };
+  const tipos = { pessoa: 'pessoa', juros: 'juros todo dia', banco: 'banco', loja: 'loja / cartão de loja', emprestimo: 'empréstimo', outro: 'outro' };
+  return `<div class="view">
+    ${sectionHead('Chefões', 'Cada dívida é um chefão. Cada pagamento tira vida dele. A ordem já vem pensada.', `<button class="btn primary" data-act="new-debt">+ Chefão</button>`)}
+    <section class="card span-4 tilt"><h2>Vida total dos chefões</h2><div class="big num">${money(left)}</div><div class="hp" style="margin-top:12px"><i style="width:${total ? left / total * 100 : 0}%"></i></div><div class="small muted" style="margin-top:8px">${dead} de ${ds.length} derrotados · ${money(total - left)} já pagos</div></section>
+    <section class="card span-8 tilt"><h2>Por que essa ordem?</h2><div style="display:grid;gap:6px;color:#4a5068;font-size:14px">
+      <span><b>1.</b> O que está no Serasa ou é urgente sai primeiro. Vitória rápida dá gás.</span>
+      <span><b>2.</b> Pessoas antes de banco.</span>
+      <span><b>3.</b> Depois o que cobra juros todo dia (cheque especial, limite estourado).</span>
+      <span><b>4.</b> Empréstimos atrasados: peça proposta de acordo, costuma sair bem mais barato.</span></div></section>
+    ${ds.length ? ds.map((d, i) => { const l = Math.max(0, d.total - d.pago), dd = d.pago >= d.total, cor = colors[d.tipo] || '#64748b'; return `<section class="card span-6 tilt" id="boss-${esc(d.id)}"><div class="boss ${dd ? 'dead' : ''}">
+      <div class="boss-face" style="background:${cor}"><span class="rank">${i + 1}</span></div>
+      <div><div class="boss-head"><div><div class="boss-name">${esc(d.nome)}</div><div class="small muted">${esc(tipos[d.tipo] || d.tipo)}${d.nota ? ' · ' + esc(d.nota) : ''}</div></div><div class="chips">${dd ? '<span class="pill green">derrotado</span>' : ''}${d.serasa && !dd ? '<span class="pill red">Serasa</span>' : ''}${d.urgente && !dd ? '<span class="pill red">urgente</span>' : ''}${d.tipo === 'pessoa' && !dd ? '<span class="pill yellow">pessoas 1º</span>' : ''}</div></div>
+      <div class="hp-row"><span>Vida ${money(l)}</span><span class="muted">${d.parcela ? `parcela ${money(d.parcela)}${d.dia ? ' · dia ' + d.dia : ''}` : `de ${money(d.total)}`}</span></div>
+      <div class="hp"><i style="width:${d.total ? l / d.total * 100 : 0}%"></i></div>
+      <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">${dd ? '' : `<button class="btn sm red" data-act="attack" data-id="${esc(d.id)}">Atacar (paguei)</button>`}<button class="btn sm ghost" data-act="edit-debt" data-id="${esc(d.id)}">Editar</button></div></div></div></section>`; }).join('')
+      : `<section class="card span-12"><div class="empty"><b>Nenhum chefão cadastrado</b>Coloque aqui tudo que você deve: lojas, bancos, empréstimos e pessoas. Dá pra marcar Serasa e urgente.</div></section>`}
+  </div>`;
+}
+function renderSonhos() {
+  const ds = live('dreams');
+  return `<div class="view">
+    ${sectionHead('Sonhos', 'Coloque a foto do lugar ou da coisa. Cada real guardado enche o anel.', `<button class="btn gold" data-act="new-dream">+ Sonho</button>`)}
+    ${ds.length ? ds.map((d) => { const s = dreamSaved(d.id), p = Math.min(100, Math.round(s / d.meta * 100)); let perMonth = ''; if (d.prazo && s < d.meta) { const pz = parseD(d.prazo + '-01'), n = Math.max(1, (pz.getFullYear() - new Date().getFullYear()) * 12 + pz.getMonth() - new Date().getMonth()); perMonth = `<div class="small muted">Guardando ${money(Math.ceil((d.meta - s) / n))} por mês você chega lá.</div>`; } return `<section class="card dream span-4 tilt">
+      <div class="dream-img">${d.foto ? `<img src="${esc(d.foto)}" alt="">` : `<div class="ph">Toque em "Foto" e coloque a imagem do seu sonho</div>`}
+        <div class="ring" style="--p:${p}%"><b>${p}%</b></div>
+        <label class="btn sm white">Foto<input type="file" accept="image/*" hidden data-act="dream-photo" data-id="${esc(d.id)}"></label></div>
+      <div class="dream-body"><div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline"><span class="dream-name">${esc(d.nome)}</span><button class="link-btn" data-act="edit-dream" data-id="${esc(d.id)}">editar</button></div>
+        <div class="bar"><i style="width:${p}%;background:var(--green)"></i></div>
+        <div style="display:flex;justify-content:space-between;font-size:13px" class="muted"><span><b class="num" style="color:var(--ink)">${money(s)}</b> de ${money(d.meta)}</span><span>${d.prazo ? 'meta: ' + MES3[parseD(d.prazo + '-01').getMonth()] + '/' + d.prazo.slice(2, 4) : ''}</span></div>
+        ${perMonth}
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm gold" data-act="deposit" data-id="${esc(d.id)}">Guardar</button><button class="btn sm ghost" data-act="deposit" data-id="${esc(d.id)}" data-v="5000">+ R$ 50</button></div></div></section>`; }).join('')
+      : `<section class="card span-12"><div class="empty"><b>Qual é o seu sonho?</b>Uma viagem, um lugar que você quer frequentar, uma compra, uma reserva de emergência. Coloca foto e valor.</div></section>`}
+  </div>`;
+}
+function renderEntradas() {
+  const ym = ymOf(today()), incs = live('incomes');
+  const fixos = incs.filter((i) => i.tipo === 'fixo'), extras = incs.filter((i) => i.tipo !== 'fixo');
+  const reemb = live('expenses').filter((e) => e.reemb).sort((a, b) => (a.reembOk - b.reembOk) || b.data.localeCompare(a.data));
+  const pend = reemb.filter((e) => !e.reembOk).reduce((a, e) => a + e.valor, 0);
+  const stages = { proposta: 'Proposta', fechado: 'Fechado', recebido: 'Recebido' };
+  return `<div class="view">
+    ${sectionHead('Entradas', 'Salário PJ, extras (venda de sites) e reembolsos da empresa.', `<button class="btn green" data-act="new-income">+ Entrada</button>`)}
+    <section class="card span-6 tilt"><h2>Fixas</h2>${fixos.length ? `<div class="list">${fixos.map((i) => { const pid = payId('inc', i.id, dayOf(ym, i.dia || 5)); const ok = !!isPaid(pid); return `<div class="row ${ok ? 'done' : ''}"><div class="date-chip"><b>${i.dia || 5}</b><small>dia</small></div><div class="click" data-act="edit-income" data-id="${esc(i.id)}"><div class="r-name">${esc(i.nome)}</div><div class="r-meta">todo mês · toque pra editar</div></div><div class="r-right"><span class="r-val pos">+${money(i.valor)}</span><button class="check ${ok ? 'on' : ''}" data-act="pay" data-pid="${esc(pid)}" aria-label="Recebido">✓</button></div></div>`; }).join('')}</div>` : `<div class="empty"><b>Cadastre seu salário PJ</b>Valor e dia que cai.</div>`}</section>
+    <section class="card span-6 tilt"><h2>Extras · vendas</h2>
+      <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:12px">${Object.entries(stages).map(([k, l]) => { const xs = extras.filter((i) => (i.status || 'proposta') === k); return `<div class="stat" style="text-align:center"><span>${l}</span><b>${xs.length} · ${moneyShort(xs.reduce((a, i) => a + i.valor, 0))}</b></div>`; }).join('')}</div>
+      ${extras.length ? `<div class="list">${[...extras].sort((a, b) => (a.data || '').localeCompare(b.data || '')).map((i) => `<div class="row click" data-act="edit-income" data-id="${esc(i.id)}"><div class="date-chip"><b>${i.data ? parseD(i.data).getDate() : '?'}</b><small>${i.data ? MES3[parseD(i.data).getMonth()] : 'data'}</small></div><div><div class="r-name">${esc(i.nome)}</div><div class="r-meta"><span class="pill ${i.status === 'recebido' ? 'green' : i.status === 'fechado' ? 'blue' : 'gray'}">${stages[i.status || 'proposta']}</span></div></div><div class="r-val pos">+${money(i.valor)}</div></div>`).join('')}</div>` : `<div class="empty">Cada site que você vender entra aqui: proposta, fechado, recebido.</div>`}
+    </section>
+    <section class="card span-12 tilt"><h2>Reembolsos da empresa <span class="muted">a receber: ${money(pend)}</span></h2>
+      <p class="small muted" style="margin:-4px 0 12px">Ao lançar um gasto, marque "reembolsável" (ex.: Uber em SP). Ele não conta como gasto seu e fica aqui até a empresa pagar.</p>
+      ${reemb.length ? `<div class="list">${reemb.map((e) => `<div class="row ${e.reembOk ? 'done' : ''}"><div class="date-chip"><b>${parseD(e.data).getDate()}</b><small>${MES3[parseD(e.data).getMonth()]}</small></div><div><div class="r-name">${esc(e.desc || cat(e.cat).nome)}</div><div class="r-meta">${esc(cat(e.cat).nome)}</div></div><div class="r-right"><span class="r-val">${money(e.valor)}</span><button class="check ${e.reembOk ? 'on' : ''}" data-act="reemb" data-id="${esc(e.id)}" aria-label="Recebi o reembolso">✓</button></div></div>`).join('')}</div>` : `<div class="empty">Nenhum gasto reembolsável lançado.</div>`}
+    </section>
+  </div>`;
+}
+function bindTilt() {
+  if (!matchMedia('(hover: hover) and (pointer: fine)').matches || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  $$('.tilt').forEach((el) => {
+    el.addEventListener('pointermove', (e) => { const r = el.getBoundingClientRect(); const x = (e.clientX - r.left) / r.width - .5, y = (e.clientY - r.top) / r.height - .5; el.style.transform = `perspective(900px) rotateX(${-y * 3}deg) rotateY(${x * 4}deg) translateY(-2px)`; el.style.boxShadow = '0 18px 40px rgba(21,24,38,.1)'; });
+    el.addEventListener('pointerleave', () => { el.style.transform = ''; el.style.boxShadow = ''; });
+  });
+}
 
-  const cats = () => data.categories.filter((c) => !c.deleted).sort((a, b) => (a.ordem ?? 0) - (b.ordem ?? 0));
-  const catById = (id) => data.categories.find((c) => c.id === id) || { id, nome: 'Sem categoria', emoji: '❔', cor: '#8b93a1' };
-  const liveExpenses = () => data.expenses.filter((e) => !e.deleted);
-  const inMonth = (y, m) => { const k = monthKey(y, m); return liveExpenses().filter((e) => e.data.startsWith(k)); };
-  const sum = (arr) => arr.reduce((a, e) => a + e.valor, 0);
+// ---------------- folhas / formulários ----------------
+function openSheet(html, onMount) {
+  $('#sheet').innerHTML = `<div class="grip"></div>${html}`;
+  $('#sheetBg').hidden = false; document.body.style.overflow = 'hidden';
+  onMount && onMount($('#sheet'));
+  setTimeout(() => $('#sheet [autofocus]')?.focus(), 150);
+}
+function closeSheet() { $('#sheetBg').hidden = true; document.body.style.overflow = ''; }
+$('#sheetBg').addEventListener('click', (e) => { if (e.target.id === 'sheetBg' || e.target.closest('[data-close]')) closeSheet(); });
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#sheetBg').hidden) closeSheet(); });
 
-  // ---------- theme ----------
-  function applyTheme() {
-    const s = data.settings;
-    const root = document.documentElement;
-    let tema = s.tema;
-    if (tema === 'auto') tema = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
-    root.dataset.theme = tema;
-    root.style.setProperty('--acc', s.accent);
-    root.style.setProperty('--acc-ink', inkFor(s.accent));
-    document.querySelector('meta[name=theme-color]').content = tema === 'light' ? '#f4f2ee' : '#0d0f12';
-    $('#appName').textContent = s.nome || 'Minha Grana';
-    document.title = s.nome || 'Minha Grana';
-    $('#brandEmoji').textContent = s.emoji || '💸';
-    const h = new Date().getHours();
-    const saud = h < 5 ? 'Boa madrugada' : h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite';
-    $('#hello').textContent = s.apelido ? `${saud}, ${s.apelido}` : saud;
-  }
-  function inkFor(hex) {
-    const m = /^#?([0-9a-f]{6})$/i.exec(hex || '');
-    if (!m) return '#0d0f12';
-    const n = parseInt(m[1], 16);
-    const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
-    const L = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-    return L > 0.55 ? '#0d0f12' : '#ffffff';
-  }
+function fieldHtml(f, v) {
+  const id = 'f_' + f.k;
+  if (f.type === 'money') return `<label class="field"><span>${f.label}</span><input class="in" id="${id}" inputmode="decimal" placeholder="0,00" value="${esc(toInput(v))}"></label>`;
+  if (f.type === 'select') return `<label class="field"><span>${f.label}</span><select class="in" id="${id}">${f.options.map(([val, l]) => `<option value="${esc(val)}" ${String(v) === String(val) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
+  if (f.type === 'check') return `<label class="toggle"><input type="checkbox" id="${id}" ${v ? 'checked' : ''}> ${f.label}</label>`;
+  if (f.type === 'color') return `<div class="field"><span>${f.label}</span><div class="swatches" data-color="${id}">${['#f97316', '#7c5cff', '#3b5bfd', '#e5487a', '#12a571', '#151826', '#ec7000', '#820ad1'].map((c) => `<button type="button" class="sw ${c === v ? 'on' : ''}" style="background:${c}" data-c="${c}" aria-label="Cor"></button>`).join('')}</div><input type="hidden" id="${id}" value="${esc(v || '#3b5bfd')}"></div>`;
+  return `<label class="field"><span>${f.label}</span><input class="in" id="${id}" type="${f.type === 'int' ? 'number' : f.type || 'text'}" ${f.type === 'int' ? `inputmode="numeric" min="${f.min ?? 0}" max="${f.max ?? 999}"` : ''} placeholder="${esc(f.ph || '')}" value="${esc(v ?? '')}" ${f.auto ? 'autofocus' : ''}></label>`;
+}
+function readFields(fields, root) {
+  const o = {};
+  fields.forEach((f) => {
+    const el = root.querySelector('#f_' + f.k); if (!el) return;
+    if (f.type === 'money') o[f.k] = parseMoney(el.value) || 0;
+    else if (f.type === 'int') o[f.k] = el.value === '' ? null : Number(el.value);
+    else if (f.type === 'check') o[f.k] = el.checked;
+    else o[f.k] = el.value.trim();
+  });
+  return o;
+}
+function formSheet({ title, fields, obj, onSave, onDelete, rows }) {
+  const body = (rows || fields.map((f) => [f])).map((r) => r.length > 1 ? `<div class="two">${r.map((f) => fieldHtml(f, obj[f.k])).join('')}</div>` : fieldHtml(r[0], obj[r[0].k])).join('');
+  openSheet(`<h3>${title}</h3><form id="genForm">${body}<div class="sheet-actions">${onDelete ? '<button type="button" class="btn ghost left" data-del style="color:#e5484d">Excluir</button>' : ''}<button type="button" class="btn ghost" data-close>Cancelar</button><button class="btn primary">Salvar</button></div></form>`, (s) => {
+    s.querySelectorAll('.swatches').forEach((sw) => sw.addEventListener('click', (e) => { const b = e.target.closest('.sw'); if (!b) return; sw.querySelectorAll('.sw').forEach((x) => x.classList.toggle('on', x === b)); s.querySelector('#' + sw.dataset.color).value = b.dataset.c; }));
+    s.querySelector('#genForm').addEventListener('submit', (e) => { e.preventDefault(); const v = readFields(fields, s); if (onSave(v) !== false) { closeSheet(); checkQuests(); save(); render(); } });
+    const del = s.querySelector('[data-del]');
+    if (del) del.addEventListener('click', () => { if (del.dataset.sure) { onDelete(); closeSheet(); save(); render(); } else { del.dataset.sure = 1; del.textContent = 'Toque de novo pra excluir'; } });
+  });
+}
+const catOptions = () => data.categories.filter((c) => !c.deleted).sort((a, b) => (a.ordem ?? 50) - (b.ordem ?? 50)).map((c) => [c.id, c.nome]);
 
-  // ---------- render ----------
-  function render() {
-    applyTheme();
-    const { y, m } = view;
-    $('#monthLabel').textContent = `${MONTHS[m]} ${y}`;
-
-    const list = inMonth(y, m);
-    const total = sum(list);
-    const pm = m === 0 ? [y - 1, 11] : [y, m - 1];
-    const prevTotal = sum(inMonth(pm[0], pm[1]));
-
-    $('#heroTotal').textContent = money(total);
-    let sub = '';
-    if (prevTotal > 0) {
-      const diff = (total - prevTotal) / prevTotal * 100;
-      const isCur = y === new Date().getFullYear() && m === new Date().getMonth();
-      sub = `${diff >= 0 ? '▲' : '▼'} ${Math.abs(diff).toFixed(0)}% vs ${MONTHS[pm[1]]}${isCur ? ' (mês ainda rolando)' : ''}`;
-    } else if (!list.length) sub = 'Nenhum gasto ainda. Toque no + pra lançar.';
-    $('#heroSub').textContent = sub;
-
-    // orçamento
-    const orc = data.settings.orcamento || 0;
-    $('#budgetBox').hidden = !orc;
-    if (orc) {
-      const pct = Math.min(100, total / orc * 100);
-      const fill = $('#budgetFill');
-      fill.style.width = pct + '%';
-      fill.classList.toggle('over', total > orc);
-      $('#budgetText').textContent = total > orc
-        ? `Estourou o orçamento em ${money(total - orc)} 😬`
-        : `Sobram ${money(orc - total)} de ${money0(orc)} (${(total / orc * 100).toFixed(0)}% usado)`;
-    }
-
-    // stats
-    const isCur = y === new Date().getFullYear() && m === new Date().getMonth();
-    const days = isCur ? new Date().getDate() : new Date(y, m + 1, 0).getDate();
-    $('#statCount').textContent = list.length;
-    $('#statAvg').textContent = short(Math.round(total / days));
-    const byCat = {};
-    list.forEach((e) => { byCat[e.cat] = (byCat[e.cat] || 0) + e.valor; });
-    const catRows = Object.entries(byCat).sort((a, b) => b[1] - a[1]);
-    $('#statTop').textContent = catRows.length ? `${catById(catRows[0][0]).emoji} ${catById(catRows[0][0]).nome}` : '—';
-
-    renderDonut(catRows, total);
-    renderBars();
-    renderList(list);
-    $('#foot').textContent = sync.token
-      ? (sync.lastSync ? `Sincronizado ${new Date(sync.lastSync).toLocaleString('pt-BR')}` : 'Sincronização configurada')
-      : 'Dados salvos só neste aparelho. Configure a sincronização em Ajustes ⚙️';
-  }
-
-  function renderDonut(rows, total) {
-    const svg = $('#donut');
-    const R = 48, C = 2 * Math.PI * R;
-    let off = 0;
-    let html = `<circle cx="60" cy="60" r="${R}" fill="none" stroke="var(--card2)" stroke-width="16"/>`;
-    rows.forEach(([id, v]) => {
-      const c = catById(id);
-      const len = total ? v / total * C : 0;
-      const gap = rows.length > 1 ? Math.min(2, len / 2) : 0;
-      const op = view.filterCat && view.filterCat !== id ? 0.25 : 1;
-      html += `<circle data-cat="${esc(id)}" cx="60" cy="60" r="${R}" fill="none" stroke="${esc(c.cor)}" stroke-width="16" stroke-linecap="butt"
-        stroke-dasharray="${Math.max(0, len - gap)} ${C}" stroke-dashoffset="${-off}" opacity="${op}"/>`;
-      off += len;
+function billForm(b) {
+  const isNew = !b; b = b || { id: uid(), createdAt: now(), nome: '', valor: 0, dia: 10, cat: 'casa', freq: 'mensal', dow: 5 };
+  const F = { nome: { k: 'nome', label: 'Nome', ph: 'Aluguel, luz, psicólogo…', auto: true }, valor: { k: 'valor', label: 'Valor', type: 'money' }, freq: { k: 'freq', label: 'Repete', type: 'select', options: [['mensal', 'Todo mês'], ['semanal', 'Toda semana']] }, dia: { k: 'dia', label: 'Dia do mês', type: 'int', min: 1, max: 31 }, dow: { k: 'dow', label: 'Dia da semana (se semanal)', type: 'select', options: DOWL.map((d, i) => [i, d]) }, cat: { k: 'cat', label: 'Categoria', type: 'select', options: catOptions() }, variavel: { k: 'variavel', label: 'O valor muda todo mês (ex.: luz)', type: 'check' } };
+  formSheet({ title: isNew ? 'Nova conta fixa' : 'Editar conta', obj: b, fields: Object.values(F), rows: [[F.nome], [F.valor, F.cat], [F.freq, F.dia], [F.dow], [F.variavel]],
+    onSave: (v) => { if (!v.nome) { toast('Dá um nome pra conta'); return false; } upsert('bills', { ...b, ...v, dow: Number(v.dow), dia: v.dia || 1 }); toast('Conta salva'); },
+    onDelete: isNew ? null : () => remove('bills', b.id) });
+}
+function cardForm(c) {
+  const isNew = !c; c = c || { id: uid(), createdAt: now(), nome: '', tipo: 'cartao', venc: 10, fecha: null, limite: 0, cor: '#3b5bfd', onde: '' };
+  const ym = ymOf(today());
+  const F = { nome: { k: 'nome', label: 'Nome', ph: 'Itaú, Nubank, crédito da empresa…', auto: true }, tipo: { k: 'tipo', label: 'Tipo', type: 'select', options: [['cartao', 'Cartão de crédito'], ['credito', 'Crédito/benefício (funciona como cartão)']] }, venc: { k: 'venc', label: 'Vence dia', type: 'int', min: 1, max: 31 }, fecha: { k: 'fecha', label: 'Fecha dia (opcional)', type: 'int', min: 1, max: 31 }, limite: { k: 'limite', label: 'Limite total', type: 'money' }, manual: { k: 'manual', label: `Fatura de ${MES[new Date().getMonth()]} que já existe`, type: 'money' }, manual2: { k: 'manual2', label: `Fatura de ${MES[parseD(ymAdd(ym, 1) + '-01').getMonth()]} que já existe`, type: 'money' }, onde: { k: 'onde', label: 'Onde dá pra usar (separe por vírgula)', ph: 'iFood, C&A, Airbnb…' }, cor: { k: 'cor', label: 'Cor', type: 'color' } };
+  formSheet({ title: isNew ? 'Novo cartão ou crédito' : 'Editar cartão', obj: { ...c, manual: c.manual?.[ym] || 0, manual2: c.manual?.[ymAdd(ym, 1)] || 0 }, fields: Object.values(F), rows: [[F.nome], [F.tipo], [F.venc, F.fecha], [F.limite], [F.manual, F.manual2], [F.onde], [F.cor]],
+    onSave: (v) => {
+      if (!v.nome) { toast('Dá um nome pro cartão'); return false; }
+      const manual = { ...(c.manual || {}) };
+      [[ym, v.manual], [ymAdd(ym, 1), v.manual2]].forEach(([k, val]) => { if (val) manual[k] = val; else delete manual[k]; });
+      const { manual2, ...rest } = v;
+      upsert('cards', { ...c, ...rest, manual, venc: v.venc || 10 }); toast('Cartão salvo');
+    },
+    onDelete: isNew ? null : () => remove('cards', c.id) });
+}
+function debtForm(d) {
+  const isNew = !d; d = d || { id: uid(), createdAt: now(), nome: '', tipo: 'loja', total: 0, parcela: 0, dia: null, serasa: false, urgente: false, nota: '' };
+  const F = { nome: { k: 'nome', label: 'Quem / o quê', ph: 'Nome da loja, banco ou pessoa', auto: true }, tipo: { k: 'tipo', label: 'Tipo', type: 'select', options: [['pessoa', 'Pessoa'], ['loja', 'Loja / cartão de loja'], ['banco', 'Banco'], ['juros', 'Juros todo dia (cheque especial, limite)'], ['emprestimo', 'Empréstimo'], ['outro', 'Outro']] }, total: { k: 'total', label: 'Valor total da dívida', type: 'money' }, parcela: { k: 'parcela', label: 'Parcela mensal (opcional)', type: 'money' }, dia: { k: 'dia', label: 'Dia da parcela', type: 'int', min: 1, max: 31 }, serasa: { k: 'serasa', label: 'Está no Serasa', type: 'check' }, urgente: { k: 'urgente', label: 'Urgente', type: 'check' }, nota: { k: 'nota', label: 'Anotação', ph: 'ex.: 3 parcelas atrasadas, pedir acordo' } };
+  formSheet({ title: isNew ? 'Novo chefão' : 'Editar chefão', obj: d, fields: Object.values(F), rows: [[F.nome], [F.tipo], [F.total], [F.parcela, F.dia], [F.serasa], [F.urgente], [F.nota]],
+    onSave: (v) => { if (!v.nome || !(v.total > 0)) { toast('Preencha nome e valor'); return false; } upsert('debts', { ...d, ...v }); toast(isNew ? 'Chefão apareceu! Bora derrotar.' : 'Chefão atualizado'); },
+    onDelete: isNew ? null : () => remove('debts', d.id) });
+}
+function dreamForm(d) {
+  const isNew = !d; d = d || { id: uid(), nome: '', meta: 0, prazo: '' };
+  const F = { nome: { k: 'nome', label: 'Qual é o sonho', ph: 'Viagem, lugar, compra, reserva…', auto: true }, meta: { k: 'meta', label: 'Quanto precisa', type: 'money' }, prazo: { k: 'prazo', label: 'Até quando (opcional)', type: 'month' } };
+  formSheet({ title: isNew ? 'Novo sonho' : 'Editar sonho', obj: d, fields: Object.values(F), rows: [[F.nome], [F.meta, F.prazo]],
+    onSave: (v) => { if (!v.nome || !(v.meta > 0)) { toast('Preencha nome e valor'); return false; } upsert('dreams', { ...d, ...v }); toast(isNew ? 'Sonho criado. Agora coloca uma foto!' : 'Sonho salvo'); },
+    onDelete: isNew ? null : () => remove('dreams', d.id) });
+}
+function incomeForm(i) {
+  const isNew = !i; i = i || { id: uid(), createdAt: now(), nome: '', tipo: 'fixo', valor: 0, dia: 5, data: today(), status: 'proposta' };
+  const F = { nome: { k: 'nome', label: 'Nome', ph: 'Salário PJ, site do cliente X…', auto: true }, tipo: { k: 'tipo', label: 'Tipo', type: 'select', options: [['fixo', 'Fixa, todo mês'], ['extra', 'Extra (uma vez)']] }, valor: { k: 'valor', label: 'Valor', type: 'money' }, dia: { k: 'dia', label: 'Dia que cai (se fixa)', type: 'int', min: 1, max: 31 }, data: { k: 'data', label: 'Data prevista (se extra)', type: 'date' }, status: { k: 'status', label: 'Etapa (se extra)', type: 'select', options: [['proposta', 'Proposta enviada'], ['fechado', 'Fechado, falta receber'], ['recebido', 'Recebido']] } };
+  formSheet({ title: isNew ? 'Nova entrada' : 'Editar entrada', obj: i, fields: Object.values(F), rows: [[F.nome], [F.tipo, F.valor], [F.dia, F.data], [F.status]],
+    onSave: (v) => { if (!v.nome || !(v.valor > 0)) { toast('Preencha nome e valor'); return false; } const was = i.status; upsert('incomes', { ...i, ...v }); if (v.tipo === 'extra' && v.status === 'recebido' && was !== 'recebido') { addEvent('extra', 40, { id: 'xp:extra:' + i.id }); confetti(100, ['#12a571', '#f5b82e']); } toast('Entrada salva'); },
+    onDelete: isNew ? null : () => remove('incomes', i.id) });
+}
+function expenseSheet(exp, presetCard) {
+  const isNew = !exp;
+  exp = exp || { id: uid(), valor: 0, desc: '', cat: 'alimentacao', data: today(), pag: presetCard || localStorage.getItem('grana.lastPag') || 'pix', parcelas: 1, reemb: false };
+  if (!['pix', 'debito', 'dinheiro'].includes(exp.pag) && !isCard(exp.pag)) exp.pag = 'pix';
+  let sel = exp.cat;
+  const pays = [['pix', 'Pix'], ['debito', 'Débito'], ['dinheiro', 'Dinheiro'], ...cards().map((c) => [c.id, c.nome])];
+  const presets = [['iFood', 'delivery'], ['Mercado', 'mercado'], ['Almoço', 'alimentacao'], ['Uber', 'transporte'], ['Remédio', 'remedios']];
+  openSheet(`<h3>${isNew ? 'Lançar gasto' : 'Editar gasto'}</h3>
+    <form id="expForm"><label class="money-in"><span>R$</span><input id="eValor" inputmode="decimal" placeholder="0,00" value="${esc(toInput(exp.valor))}" autofocus></label>
+    ${isNew ? `<div class="chips" style="margin-bottom:12px">${presets.map(([n, c]) => `<button type="button" class="chip" data-preset="${c}" data-n="${n}">${n}</button>`).join('')}</div>` : ''}
+    <label class="field"><span>O que foi</span><input class="in" id="eDesc" maxlength="80" value="${esc(exp.desc)}" placeholder="ex.: mercado da semana"></label>
+    <div class="field"><span>Categoria</span><div class="chips" id="eCats">${catOptions().map(([id, n]) => `<button type="button" class="chip ${id === sel ? 'on' : ''}" data-cat="${esc(id)}">${esc(n)}</button>`).join('')}</div></div>
+    <div class="two"><label class="field"><span>Pagou com</span><select class="in" id="ePag">${pays.map(([v, l]) => `<option value="${esc(v)}" ${v === exp.pag ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+    <label class="field"><span>Data da compra</span><input class="in" id="eData" type="date" value="${esc(exp.data)}"></label></div>
+    <label class="field" id="eParcWrap"><span>Parcelas (no cartão)</span><select class="in" id="eParc">${Array.from({ length: 24 }, (_, i) => `<option value="${i + 1}" ${i + 1 === (exp.parcelas || 1) ? 'selected' : ''}>${i === 0 ? 'À vista' : (i + 1) + 'x'}</option>`).join('')}</select></label>
+    <label class="toggle"><input type="checkbox" id="eReemb" ${exp.reemb ? 'checked' : ''}> Reembolsável pela empresa (ex.: transporte em SP)</label>
+    <div class="sheet-actions">${isNew ? '' : '<button type="button" class="btn ghost left" data-del style="color:#e5484d">Excluir</button>'}<button type="button" class="btn ghost" data-close>Cancelar</button><button class="btn primary">${isNew ? 'Lançar +5 XP' : 'Salvar'}</button></div></form>`, (s) => {
+    const upd = () => { s.querySelector('#eParcWrap').style.display = isCard(s.querySelector('#ePag').value) ? '' : 'none'; };
+    upd(); s.querySelector('#ePag').addEventListener('change', upd);
+    s.querySelector('#eCats').addEventListener('click', (e) => { const b = e.target.closest('[data-cat]'); if (!b) return; sel = b.dataset.cat; s.querySelectorAll('#eCats .chip').forEach((x) => x.classList.toggle('on', x === b)); });
+    s.querySelectorAll('[data-preset]').forEach((b) => b.addEventListener('click', () => {
+      sel = b.dataset.preset; s.querySelectorAll('#eCats .chip').forEach((x) => x.classList.toggle('on', x.dataset.cat === sel));
+      if (!s.querySelector('#eDesc').value) s.querySelector('#eDesc').value = b.dataset.n;
+      if (sel === 'delivery') { const cr = cards().find((c) => /ifood/i.test(c.onde || '')); if (cr) { s.querySelector('#ePag').value = cr.id; upd(); } }
+      s.querySelector('#eValor').focus();
+    }));
+    s.querySelector('#expForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const valor = parseMoney(s.querySelector('#eValor').value);
+      if (!(valor > 0)) { toast('Digite o valor'); s.querySelector('#eValor').focus(); return; }
+      const pag = s.querySelector('#ePag').value; localStorage.setItem('grana.lastPag', pag);
+      const o = { ...exp, valor, desc: s.querySelector('#eDesc').value.trim(), cat: sel, pag, data: s.querySelector('#eData').value || today(), parcelas: isCard(pag) ? Number(s.querySelector('#eParc').value) : 1, reemb: s.querySelector('#eReemb').checked, createdAt: exp.createdAt || now() };
+      upsert('expenses', o);
+      if (isNew) {
+        const todays = live('events').filter((ev) => ev.tipo === 'gasto' && dstr(new Date(ev.t)) === today()).length;
+        addEvent('gasto', todays < 10 ? 5 : 0, { id: 'xp:exp:' + o.id });
+        toast(`${money(valor)} lançado`);
+      } else toast('Gasto atualizado');
+      closeSheet(); save(); render();
     });
-    svg.innerHTML = html;
-    const f = view.filterCat ? catById(view.filterCat) : null;
-    $('#donutCenter').innerHTML = f
-      ? `<div>${esc(f.emoji)}<br>${money(rows.find((r) => r[0] === f.id)?.[1] || 0)}<small>${esc(f.nome)}</small></div>`
-      : `<div>${money(total)}<small>${rows.length} categorias</small></div>`;
+    const del = s.querySelector('[data-del]');
+    if (del) del.addEventListener('click', () => { if (del.dataset.sure) { remove('expenses', exp.id); dropEvent('xp:exp:' + exp.id); closeSheet(); save(); render(); } else { del.dataset.sure = 1; del.textContent = 'Toque de novo pra excluir'; } });
+  });
+}
+function amountSheet({ title, sub, btn, cls, preset, onOk }) {
+  openSheet(`<h3>${title}</h3>${sub ? `<p class="muted" style="margin:-6px 0 14px">${sub}</p>` : ''}<form id="amtForm"><label class="money-in"><span>R$</span><input id="aV" inputmode="decimal" placeholder="0,00" value="${esc(toInput(preset))}" autofocus></label><div class="sheet-actions"><button type="button" class="btn ghost" data-close>Cancelar</button><button class="btn ${cls || 'primary'}">${btn}</button></div></form>`, (s) => {
+    s.querySelector('#amtForm').addEventListener('submit', (e) => { e.preventDefault(); const v = parseMoney(s.querySelector('#aV').value); if (!(v > 0)) { toast('Digite o valor'); return; } closeSheet(); onOk(v); });
+  });
+}
 
-    const lg = $('#legend');
-    if (!rows.length) { lg.innerHTML = '<li class="empty" style="display:block;cursor:default">Sem gastos neste mês</li>'; }
-    else {
-      const max = rows[0][1];
-      lg.innerHTML = rows.map(([id, v]) => {
-        const c = catById(id);
-        return `<li data-cat="${esc(id)}" class="${view.filterCat === id ? 'active' : ''}">
-          <span class="lg-emoji">${esc(c.emoji)}</span>
-          <div><div class="lg-name">${esc(c.nome)}</div><div class="lg-bar" style="width:${(v / max * 100).toFixed(1)}%;background:${esc(c.cor)}"></div></div>
-          <div class="lg-val">${money(v)}<small>${(v / total * 100).toFixed(0)}%</small></div></li>`;
-      }).join('');
-    }
-    $('#clearFilter').hidden = !view.filterCat;
+// ---------------- ações ----------------
+function togglePay(pid) {
+  const parts = pid.split(':'); const kind = parts[0], id = parts[1], date = parts[2];
+  const ex = byId('pays', pid);
+  if (ex && !ex.deleted) { ex.deleted = true; ex.updatedAt = now(); dropEvent('xp:' + pid); save(); render(); return; }
+  const it = agenda(ymOf(date)).find((x) => x.pid === pid);
+  const valor = it ? it.valor : 0;
+  const onTime = today() <= date;
+  upsert('pays', { id: pid, kind, ref: id, date: today(), due: date, valor, onTime });
+  if (kind === 'inc') { addEvent('recebi', 10, { id: 'xp:' + pid }); confetti(60, ['#12a571', '#f5b82e']); toast('Dinheiro na conta!'); }
+  else {
+    addEvent('pagar', onTime ? (kind === 'card' ? 40 : 30) : 10, { id: 'xp:' + pid });
+    confetti(onTime ? 90 : 40);
+    if (kind === 'debt') { world?.hit(); afterDebtHit(id); }
+    toast(onTime ? 'Paga em dia!' : 'Paga. Antes tarde do que nunca.');
   }
-
-  function renderBars() {
-    const months = [];
-    for (let i = 5; i >= 0; i--) {
-      const d = new Date(view.y, view.m - i, 1);
-      months.push([d.getFullYear(), d.getMonth()]);
-    }
-    const totals = months.map(([y, m]) => sum(inMonth(y, m)));
-    const max = Math.max(1, ...totals);
-    $('#bars').innerHTML = months.map(([y, m], i) => `
-      <button class="bar ${i === 5 ? 'cur' : ''}" data-y="${y}" data-m="${m}" aria-label="${MONTHS[m]} ${y}: ${money(totals[i])}">
-        <span class="bar-val">${totals[i] ? short(totals[i]) : ''}</span>
-        <span class="bar-col" style="height:${(totals[i] / max * 100).toFixed(1)}%"></span>
-        <span class="bar-lbl">${MONTHS_S[m]}</span>
-      </button>`).join('');
+  save(); render();
+}
+function afterDebtHit(id) {
+  const d = byId('debts', id); if (!d) return;
+  if (debtPaid(id) >= d.total) {
+    addEvent('derrotou', 200, { id: 'xp:defeat:' + id });
+    setTimeout(() => { lastPt = { x: innerWidth / 2, y: innerHeight / 3 }; confetti(220); toast(`Chefão ${d.nome} derrotado!`); }, 350);
   }
+  setTimeout(() => { const el = document.getElementById('boss-' + id); if (el) { el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); } }, 30);
+}
+function attack(id) {
+  const d = byId('debts', id); if (!d) return;
+  const left = d.total - debtPaid(id);
+  amountSheet({ title: `Atacar ${esc(d.nome)}`, sub: `Vida restante: ${money(left)}. Quanto você pagou?`, btn: 'Atacar!', cls: 'red', preset: d.parcela ? Math.min(d.parcela, left) : left, onOk: (v) => {
+    const pid = 'hit:' + uid();
+    upsert('pays', { id: pid, kind: 'debt', ref: id, date: today(), valor: Math.min(v, left), onTime: true });
+    addEvent('golpe', Math.min(100, 20 + Math.floor(v / 5000) * 5), { id: 'xp:' + pid });
+    world?.hit(); confetti(70, ['#e5484d', '#f97316', '#f5b82e']);
+    save(); render(); afterDebtHit(id);
+  } });
+}
+function deposit(id, preset) {
+  const d = byId('dreams', id); if (!d) return;
+  const go = (v) => { const pid = 'dep:' + uid(); upsert('pays', { id: pid, kind: 'dream', ref: id, date: today(), valor: v }); addEvent('guardou', 15, { id: 'xp:' + pid }); confetti(80, ['#f5b82e', '#ffe38f', '#12a571']); save(); render(); toast(`${money(v)} guardado pro sonho ${d.nome}`); };
+  if (preset) go(preset); else amountSheet({ title: `Guardar pro sonho ${esc(d.nome)}`, btn: 'Guardar +15 XP', cls: 'gold', onOk: go });
+}
+async function dreamPhoto(id, file) {
+  const d = byId('dreams', id); if (!d || !file) return;
+  try {
+    const url = URL.createObjectURL(file);
+    const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = url; });
+    const s = Math.min(1, 640 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * s); c.height = Math.round(img.naturalHeight * s);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+    d.foto = c.toDataURL('image/jpeg', 0.62); d.updatedAt = now();
+    save(); render(); toast('Foto salva');
+  } catch { toast('Não consegui abrir essa imagem'); }
+}
 
-  function renderList(list) {
-    let items = list;
-    if (view.filterCat) items = items.filter((e) => e.cat === view.filterCat);
-    if (view.q) {
-      const q = view.q.toLowerCase();
-      items = items.filter((e) => (e.desc || '').toLowerCase().includes(q) || catById(e.cat).nome.toLowerCase().includes(q) || (e.pag || '').toLowerCase().includes(q));
-    }
-    items = [...items].sort((a, b) => b.data.localeCompare(a.data) || b.createdAt - a.createdAt);
-    $('#listTitle').textContent = view.filterCat ? `${catById(view.filterCat).emoji} ${catById(view.filterCat).nome}` : 'Lançamentos';
-    if (!items.length) { $('#list').innerHTML = '<div class="empty">Nada por aqui.</div>'; return; }
-    const groups = {};
-    items.forEach((e) => (groups[e.data] ||= []).push(e));
-    $('#list').innerHTML = Object.entries(groups).map(([d, arr]) => {
-      const [yy, mm, dd] = d.split('-').map(Number);
-      const wd = WEEK[new Date(yy, mm - 1, dd).getDay()];
-      const label = d === todayStr() ? 'hoje' : `${wd}, ${dd}`;
-      return `<div class="day"><div class="day-head"><span>${label}</span><span>${money(sum(arr))}</span></div>
-        ${arr.map((e) => { const c = catById(e.cat); return `
-          <div class="item" data-id="${esc(e.id)}" role="button" tabindex="0">
-            <div class="item-ico" style="background:${esc(c.cor)}22">${esc(c.emoji)}</div>
-            <div style="min-width:0"><div class="item-desc">${esc(e.desc || c.nome)}</div><div class="item-meta">${esc(c.nome)} · ${esc(e.pag || '')}</div></div>
-            <div class="item-val">${money(e.valor)}</div>
-          </div>`; }).join('')}</div>`;
-    }).join('');
-  }
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('[data-act]'); if (!t || t.tagName === 'INPUT') return;
+  const a = t.dataset.act, id = t.dataset.id;
+  if (a === 'pay') togglePay(t.dataset.pid);
+  else if (a === 'add') expenseSheet(null, t.dataset.card);
+  else if (a === 'edit-exp') expenseSheet(byId('expenses', id));
+  else if (a === 'attack') attack(id);
+  else if (a === 'deposit') deposit(id, t.dataset.v ? Number(t.dataset.v) : 0);
+  else if (a === 'claim') { addEvent('desafio', Number(t.dataset.xp), { id }); confetti(120, ['#f5b82e', '#3b5bfd', '#12a571']); save(); render(); }
+  else if (a === 'reemb') { const x = byId('expenses', id); x.reembOk = !x.reembOk; x.updatedAt = now(); if (x.reembOk) { addEvent('reembolso', 10, { id: 'xp:reemb:' + id }); confetti(60, ['#12a571']); } else dropEvent('xp:reemb:' + id); save(); render(); }
+  else if (a === 'new-bill') billForm(); else if (a === 'edit-bill') billForm(byId('bills', id));
+  else if (a === 'new-card') cardForm(); else if (a === 'edit-card') cardForm(byId('cards', id));
+  else if (a === 'new-debt') debtForm(); else if (a === 'edit-debt') debtForm(byId('debts', id));
+  else if (a === 'new-dream') dreamForm(); else if (a === 'edit-dream') dreamForm(byId('dreams', id));
+  else if (a === 'new-income') incomeForm(); else if (a === 'edit-income') incomeForm(byId('incomes', id));
+  else if (a === 'cal-prev') { calYm = ymAdd(calYm, -1); calSel = null; render(); }
+  else if (a === 'cal-next') { calYm = ymAdd(calYm, 1); calSel = null; render(); }
+  else if (a === 'cal-day') { calSel = calSel === t.dataset.d ? null : t.dataset.d; render(); }
+  else if (a === 'cal-all') { calSel = null; render(); }
+  else if (a === 'enter-demo') setMode('demo');
+  else if (a === 'exit-demo') setMode('real');
+});
+document.addEventListener('change', (e) => { const t = e.target; if (t.dataset?.act === 'dream-photo') dreamPhoto(t.dataset.id, t.files[0]); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches?.('[role="button"][data-act]')) e.target.click(); });
+$('#fab').addEventListener('click', () => expenseSheet());
 
-  // ---------- expense sheet ----------
-  let editing = null;
-  let selCat = null;
-  function openSheet(id) { const el = $(id); el.hidden = false; document.body.style.overflow = 'hidden'; }
-  function closeSheet(id) { $(id).hidden = true; document.body.style.overflow = ''; }
+function setMode(m) {
+  mode = m; localStorage.setItem(LS_MODE, m); data = loadData();
+  if (m === 'demo') save({ silent: true });
+  if (location.hash !== '#qg') location.hash = '#qg'; else route();
+  toast(m === 'demo' ? 'Modo exemplo ligado' : 'Seus dados de volta');
+}
 
-  function openExpense(exp) {
-    editing = exp || null;
-    $('#expenseTitle').textContent = exp ? 'Editar gasto' : 'Novo gasto';
-    $('#fValor').value = exp ? centsToInput(exp.valor) : '';
-    $('#fDesc').value = exp?.desc || '';
-    const isCurView = view.y === new Date().getFullYear() && view.m === new Date().getMonth();
-    $('#fData').value = exp?.data || (isCurView ? todayStr() : `${monthKey(view.y, view.m)}-01`);
-    $('#fPag').value = exp?.pag || localStorage.getItem('grana.lastPag') || 'Pix';
-    selCat = exp?.cat || view.filterCat || cats()[0]?.id;
-    $('#fDelete').hidden = !exp;
-    renderCatChips();
-    openSheet('#expenseSheet');
-    setTimeout(() => $('#fValor').focus(), 120);
-  }
-  function renderCatChips() {
-    $('#fCats').innerHTML = cats().map((c) =>
-      `<button type="button" class="chip ${c.id === selCat ? 'on' : ''}" data-cat="${esc(c.id)}">${esc(c.emoji)} ${esc(c.nome)}</button>`).join('');
-  }
-
-  $('#fCats').addEventListener('click', (ev) => {
-    const b = ev.target.closest('[data-cat]'); if (!b) return;
-    selCat = b.dataset.cat; renderCatChips();
-  });
-  $('#expenseForm').addEventListener('submit', (ev) => {
-    ev.preventDefault();
-    const valor = parseMoney($('#fValor').value);
-    if (!(valor > 0)) { toast('Digite um valor válido'); $('#fValor').focus(); return; }
-    const d = $('#fData').value;
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) { toast('Escolha a data'); return; }
-    const pag = $('#fPag').value;
-    localStorage.setItem('grana.lastPag', pag);
-    const t = now();
-    if (editing) {
-      Object.assign(editing, { valor, desc: $('#fDesc').value.trim(), cat: selCat, data: d, pag, updatedAt: t });
-      toast('Gasto atualizado ✓');
-    } else {
-      data.expenses.push({ id: uid(), valor, desc: $('#fDesc').value.trim(), cat: selCat, data: d, pag, createdAt: t, updatedAt: t });
-      toast(`${money(valor)} lançado ✓`);
-    }
-    const [yy, mm] = d.split('-').map(Number);
-    view.y = yy; view.m = mm - 1;
-    save(); closeSheet('#expenseSheet'); render();
-  });
-  $('#fDelete').addEventListener('click', () => {
-    if (!editing) return;
-    if (!confirm('Excluir este gasto?')) return;
-    Object.assign(editing, { deleted: true, updatedAt: now() });
-    save(); closeSheet('#expenseSheet'); render(); toast('Gasto excluído');
-  });
-  $('#fCancel').addEventListener('click', () => closeSheet('#expenseSheet'));
-
-  // ---------- main events ----------
-  $('#fab').addEventListener('click', () => openExpense());
-  $('#prevMonth').addEventListener('click', () => { const d = new Date(view.y, view.m - 1, 1); view.y = d.getFullYear(); view.m = d.getMonth(); render(); });
-  $('#nextMonth').addEventListener('click', () => { const d = new Date(view.y, view.m + 1, 1); view.y = d.getFullYear(); view.m = d.getMonth(); render(); });
-  $('#monthLabel').addEventListener('click', () => { view.y = new Date().getFullYear(); view.m = new Date().getMonth(); render(); });
-  $('#bars').addEventListener('click', (ev) => { const b = ev.target.closest('.bar'); if (!b) return; view.y = +b.dataset.y; view.m = +b.dataset.m; render(); });
-  const toggleFilter = (id) => { view.filterCat = view.filterCat === id ? null : id; render(); };
-  $('#legend').addEventListener('click', (ev) => { const li = ev.target.closest('[data-cat]'); if (li) toggleFilter(li.dataset.cat); });
-  $('#donut').addEventListener('click', (ev) => { const c = ev.target.closest('[data-cat]'); if (c) toggleFilter(c.dataset.cat); });
-  $('#clearFilter').addEventListener('click', () => { view.filterCat = null; render(); });
-  $('#search').addEventListener('input', (ev) => { view.q = ev.target.value.trim(); renderList(inMonth(view.y, view.m)); });
-  $('#list').addEventListener('click', (ev) => {
-    const it = ev.target.closest('.item'); if (!it) return;
-    const e = data.expenses.find((x) => x.id === it.dataset.id); if (e) openExpense(e);
-  });
-  $('#list').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') ev.target.closest('.item')?.click(); });
-  document.querySelectorAll('.sheet-backdrop').forEach((bd) => {
-    bd.addEventListener('click', (ev) => { if (ev.target === bd || ev.target.closest('[data-close]')) { closeSheet('#' + bd.id); if (bd.id === 'settingsSheet') render(); } });
-  });
-  document.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Escape') document.querySelectorAll('.sheet-backdrop:not([hidden])').forEach((b) => closeSheet('#' + b.id));
-  });
-
-  // ---------- settings ----------
-  function touchSettings() { data.settings.updatedAt = now(); save(); applyTheme(); }
-  function openSettings() {
-    const s = data.settings;
-    $('#sNome').value = s.nome || '';
-    $('#sApelido').value = s.apelido || '';
-    $('#sEmoji').value = s.emoji || '';
-    $('#sOrc').value = s.orcamento ? centsToInput(s.orcamento) : '';
-    renderSwatches(); renderThemeSeg(); renderCatList();
-    $('#gOwner').value = sync.owner || DEFAULT_OWNER;
-    $('#gRepo').value = sync.repo || DEFAULT_REPO;
-    $('#gToken').value = sync.token ? '••••••••••••' : '';
-    updateLinks();
-    $('#gStatus').textContent = sync.token ? `Conectado a ${sync.owner}/${sync.repo}.` : 'Não conectado — os dados estão só neste aparelho.';
-    const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
-    $('#install').textContent = standalone ? '' : '📱 Dica: no celular, use "Adicionar à tela inicial" (Safari: botão Compartilhar · Chrome: menu ⋮) pra abrir como app.';
-    openSheet('#settingsSheet');
-  }
-  function updateLinks() {
-    const owner = $('#gOwner').value.trim() || DEFAULT_OWNER;
-    const repo = $('#gRepo').value.trim() || DEFAULT_REPO;
-    $('#lnkRepo').href = `https://github.com/new?name=${encodeURIComponent(repo)}&visibility=private&description=${encodeURIComponent('Dados do meu app de gastos')}`;
-    $('#lnkToken').href = `https://github.com/settings/personal-access-tokens/new?name=${encodeURIComponent('Minha Grana')}&description=${encodeURIComponent('Sincroniza o app de gastos com ' + repo)}&target_name=${encodeURIComponent(owner)}&expires_in=366&contents=write`;
-  }
-  $('#gOwner').addEventListener('input', updateLinks);
-  $('#gRepo').addEventListener('input', updateLinks);
-  $('#settingsBtn').addEventListener('click', openSettings);
-
-  $('#sNome').addEventListener('change', (e) => { data.settings.nome = e.target.value.trim() || 'Minha Grana'; touchSettings(); });
-  $('#sApelido').addEventListener('change', (e) => { data.settings.apelido = e.target.value.trim(); touchSettings(); });
-  $('#sEmoji').addEventListener('change', (e) => { data.settings.emoji = e.target.value.trim() || '💸'; touchSettings(); });
-  $('#sOrc').addEventListener('change', (e) => { const v = parseMoney(e.target.value); data.settings.orcamento = v > 0 ? v : 0; touchSettings(); });
-
-  function renderSwatches() {
-    const cur = data.settings.accent;
-    $('#swatches').innerHTML = ACCENTS.map((c) => `<button class="swatch ${c === cur ? 'on' : ''}" data-c="${c}" style="background:${c}" aria-label="Cor ${c}"></button>`).join('')
-      + `<input type="color" id="customAccent" value="${esc(cur)}" aria-label="Outra cor">`;
-    $('#customAccent').addEventListener('input', (e) => { data.settings.accent = e.target.value; touchSettings(); });
-  }
-  $('#swatches').addEventListener('click', (e) => {
-    const b = e.target.closest('.swatch'); if (!b) return;
-    data.settings.accent = b.dataset.c; touchSettings(); renderSwatches();
-  });
-  function renderThemeSeg() {
-    document.querySelectorAll('#themeSeg button').forEach((b) => b.classList.toggle('on', b.dataset.theme === data.settings.tema));
-  }
-  $('#themeSeg').addEventListener('click', (e) => {
-    const b = e.target.closest('button'); if (!b) return;
-    data.settings.tema = b.dataset.theme; touchSettings(); renderThemeSeg();
-  });
-  matchMedia('(prefers-color-scheme: light)').addEventListener?.('change', applyTheme);
-
-  function renderCatList() {
-    $('#catList').innerHTML = cats().map((c) => `
-      <li data-id="${esc(c.id)}">
-        <input class="field emoji-in" data-f="emoji" value="${esc(c.emoji)}" maxlength="4" aria-label="Emoji">
-        <input class="field" data-f="nome" value="${esc(c.nome)}" maxlength="24" aria-label="Nome">
-        <input type="color" data-f="cor" value="${esc(c.cor)}" aria-label="Cor">
-        <button class="del-btn" data-del aria-label="Remover categoria">✕</button>
-      </li>`).join('');
-  }
-  $('#catList').addEventListener('change', (e) => {
-    const li = e.target.closest('li'); const f = e.target.dataset.f; if (!li || !f) return;
-    const c = data.categories.find((x) => x.id === li.dataset.id); if (!c) return;
-    const v = e.target.value.trim(); if (!v) { renderCatList(); return; }
-    c[f] = v; c.updatedAt = now(); save();
-  });
-  $('#catList').addEventListener('click', (e) => {
-    if (!e.target.closest('[data-del]')) return;
-    const li = e.target.closest('li');
-    const c = data.categories.find((x) => x.id === li.dataset.id); if (!c) return;
-    const n = liveExpenses().filter((x) => x.cat === c.id).length;
-    if (!confirm(n ? `Remover "${c.nome}"? Os ${n} gastos dela continuam salvos, mas aparecem como "sem categoria".` : `Remover "${c.nome}"?`)) return;
-    c.deleted = true; c.updatedAt = now(); save(); renderCatList();
-  });
-  $('#addCat').addEventListener('click', () => {
-    const nome = $('#newCatName').value.trim();
-    if (!nome) { toast('Dá um nome pra categoria'); return; }
-    const t = now();
-    data.categories.push({ id: uid(), nome, emoji: $('#newCatEmoji').value.trim() || '🏷️', cor: $('#newCatColor').value, ordem: data.categories.length, createdAt: t, updatedAt: t });
-    $('#newCatName').value = ''; $('#newCatEmoji').value = '';
-    save(); renderCatList(); toast('Categoria criada ✓');
-  });
-
-  // ---------- export / import ----------
-  function download(name, text, type) {
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([text], { type }));
-    a.download = name; document.body.appendChild(a); a.click();
-    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
-  }
-  $('#expCsv').addEventListener('click', () => {
-    const rows = [['Data', 'Descrição', 'Categoria', 'Pagamento', 'Valor']];
-    liveExpenses().sort((a, b) => a.data.localeCompare(b.data)).forEach((e) =>
-      rows.push([e.data, e.desc || '', catById(e.cat).nome, e.pag || '', (e.valor / 100).toFixed(2).replace('.', ',')]));
-    const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(';')).join('\r\n');
-    download(`gastos-${todayStr()}.csv`, '﻿' + csv, 'text/csv;charset=utf-8');
-  });
-  $('#expJson').addEventListener('click', () => download(`grana-backup-${todayStr()}.json`, JSON.stringify(data, null, 1), 'application/json'));
-  $('#impJson').addEventListener('change', async (e) => {
-    const f = e.target.files[0]; if (!f) return;
-    try {
-      const incoming = JSON.parse(await f.text());
-      if (!Array.isArray(incoming.expenses)) throw new Error('arquivo inválido');
-      data = merge(data, incoming); save(); render(); openSettings();
-      toast('Backup importado ✓');
-    } catch (err) { toast('Não consegui ler esse arquivo'); }
-    e.target.value = '';
-  });
-
-  // ---------- merge (last write wins por item) ----------
-  function mergeList(a = [], b = []) {
-    const map = new Map();
-    [...a, ...b].forEach((it) => {
-      const cur = map.get(it.id);
-      if (!cur || (it.updatedAt || 0) > (cur.updatedAt || 0)) map.set(it.id, it);
+// ---------------- ajustes ----------------
+$('#meBtn').addEventListener('click', settingsSheet);
+function settingsSheet() {
+  const s = data.settings, st = streakInfo(), xp = totalXP();
+  openSheet(`<h3>Perfil e ajustes</h3>
+    <div class="stat-grid" style="margin:0 0 14px"><div class="stat"><span>XP total</span><b>${xp}</b></div><div class="stat"><span>Maior sequência</span><b>${st.best} dias</b></div></div>
+    <div class="two"><label class="field"><span>Seu nome</span><input class="in" id="sApelido" value="${esc(s.apelido)}" maxlength="24"></label><label class="field"><span>Nome do app</span><input class="in" id="sNome" value="${esc(s.nome)}" maxlength="24"></label></div>
+    <div class="field"><span>Cor do seu jogo</span><div class="swatches" id="sAcc">${ACCENTS.map((c) => `<button type="button" class="sw ${c === s.accent ? 'on' : ''}" style="background:${c}" data-c="${c}" aria-label="Cor"></button>`).join('')}</div></div>
+    <h3 style="font-size:17px;margin-top:20px">Segurança</h3>
+    <p class="small muted" style="margin:-6px 0 10px">Um PIN pra abrir o app neste aparelho. Funciona sem internet.</p>
+    <div class="two"><label class="field"><span>${localStorage.getItem(LS_PIN) ? 'Trocar PIN' : 'Criar PIN'} (4 a 8 números)</span><input class="in" id="sPin" inputmode="numeric" maxlength="8" type="password" autocomplete="new-password"></label><div class="field"><span>&nbsp;</span><div style="display:flex;gap:8px"><button class="btn sm primary" id="sPinSave">Salvar PIN</button>${localStorage.getItem(LS_PIN) ? '<button class="btn sm ghost" id="sPinDel">Remover</button>' : ''}</div></div></div>
+    <h3 style="font-size:17px;margin-top:20px">Sincronizar celular e computador</h3>
+    <p class="small muted" style="margin:-6px 0 10px">Seus dados vão pra um repositório <b>privado</b> no seu GitHub. 1) <a id="lnkRepo" target="_blank" rel="noopener">Crie o repositório privado</a>. 2) <a id="lnkTok" target="_blank" rel="noopener">Crie um token</a> e em "Repository access" escolha só esse repositório. 3) Cole aqui. Faça isso em cada aparelho.</p>
+    <div class="two"><label class="field"><span>Usuário GitHub</span><input class="in" id="gOwner" value="${esc(sync.owner || DEFAULT_OWNER)}" autocapitalize="off" spellcheck="false"></label><label class="field"><span>Repositório</span><input class="in" id="gRepo" value="${esc(sync.repo || DEFAULT_REPO)}" autocapitalize="off" spellcheck="false"></label></div>
+    <label class="field"><span>Token</span><input class="in" id="gTok" type="password" placeholder="${sync.token ? 'conectado (cole outro pra trocar)' : 'github_pat_…'}" autocapitalize="off" spellcheck="false" autocomplete="off"></label>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm primary" id="gGo">Conectar</button>${sync.token ? '<button class="btn sm ghost" id="gOff">Desconectar</button>' : ''}</div>
+    <p class="small muted" id="gStatus">${mode === 'demo' ? 'No modo exemplo nada é sincronizado.' : sync.token ? `Conectado a ${esc(sync.owner)}/${esc(sync.repo)}${sync.lastSync ? ' · última vez ' + new Date(sync.lastSync).toLocaleString('pt-BR') : ''}` : 'Sem sincronização: os dados estão só neste aparelho.'}</p>
+    <h3 style="font-size:17px;margin-top:20px">Backup</h3>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm ghost" id="bJson">Baixar backup</button><button class="btn sm ghost" id="bCsv">Planilha de gastos</button><label class="btn sm ghost">Importar<input type="file" id="bImp" accept=".json,application/json" hidden></label><button class="btn sm ghost" id="bDemo">${mode === 'demo' ? 'Sair do modo exemplo' : 'Ver modo exemplo'}</button></div>
+    <p class="small muted" style="margin-top:14px">${matchMedia('(display-mode: standalone)').matches ? '' : 'No celular: Compartilhar → "Adicionar à Tela de Início" (iPhone) ou menu ⋮ → "Instalar app" (Android). Aí ele abre como app e funciona offline.'}</p>
+    <div class="sheet-actions"><button class="btn primary" data-close>Fechar</button></div>`, (r) => {
+    const links = () => { const o = r.querySelector('#gOwner').value.trim() || DEFAULT_OWNER, rp = r.querySelector('#gRepo').value.trim() || DEFAULT_REPO; r.querySelector('#lnkRepo').href = `https://github.com/new?name=${encodeURIComponent(rp)}&visibility=private`; r.querySelector('#lnkTok').href = `https://github.com/settings/personal-access-tokens/new?name=${encodeURIComponent('Minha Grana')}&target_name=${encodeURIComponent(o)}&expires_in=366&contents=write`; };
+    links(); r.querySelector('#gOwner').addEventListener('input', links); r.querySelector('#gRepo').addEventListener('input', links);
+    const set = (k, v) => { data.settings[k] = v; data.settings.updatedAt = now(); save(); render(); };
+    r.querySelector('#sApelido').addEventListener('change', (e) => set('apelido', e.target.value.trim()));
+    r.querySelector('#sNome').addEventListener('change', (e) => set('nome', e.target.value.trim() || 'Minha Grana'));
+    r.querySelector('#sAcc').addEventListener('click', (e) => { const b = e.target.closest('.sw'); if (!b) return; r.querySelectorAll('#sAcc .sw').forEach((x) => x.classList.toggle('on', x === b)); set('accent', b.dataset.c); });
+    r.querySelector('#sPinSave').addEventListener('click', async () => { const p = r.querySelector('#sPin').value; if (!/^\d{4,8}$/.test(p)) { toast('Use de 4 a 8 números'); return; } localStorage.setItem(LS_PIN, await hashPin(p)); toast('PIN salvo'); closeSheet(); });
+    r.querySelector('#sPinDel')?.addEventListener('click', () => { localStorage.removeItem(LS_PIN); toast('PIN removido'); closeSheet(); });
+    r.querySelector('#gGo').addEventListener('click', () => connectGitHub(r));
+    r.querySelector('#gOff')?.addEventListener('click', () => { sync = {}; saveSync(); setDot(''); closeSheet(); toast('Desconectado'); });
+    r.querySelector('#bJson').addEventListener('click', () => download(`grana-backup-${today()}.json`, JSON.stringify(data), 'application/json'));
+    r.querySelector('#bCsv').addEventListener('click', () => {
+      const rows = [['Data', 'Descrição', 'Categoria', 'Pagamento', 'Parcelas', 'Reembolsável', 'Valor']].concat(live('expenses').sort((a, b) => a.data.localeCompare(b.data)).map((e) => [e.data, e.desc, cat(e.cat).nome, isCard(e.pag) ? cardName(e.pag) : e.pag, e.parcelas || 1, e.reemb ? 'sim' : '', (e.valor / 100).toFixed(2).replace('.', ',')]));
+      download(`gastos-${today()}.csv`, '﻿' + rows.map((x) => x.map((c) => `"${String(c ?? '').replace(/"/g, '""')}"`).join(';')).join('\r\n'), 'text/csv;charset=utf-8');
     });
-    return [...map.values()];
-  }
-  function merge(local, remote) {
-    const ls = local.settings || {}, rs = remote.settings || {};
-    return {
-      ...local,
-      v: 1,
-      expenses: mergeList(local.expenses, remote.expenses),
-      categories: mergeList(local.categories, remote.categories),
-      settings: (rs.updatedAt || 0) > (ls.updatedAt || 0) ? { ...ls, ...rs } : ls,
-    };
-  }
-  const canon = (d) => JSON.stringify({
-    e: [...d.expenses].sort((a, b) => a.id.localeCompare(b.id)),
-    c: [...d.categories].sort((a, b) => a.id.localeCompare(b.id)),
-    s: d.settings,
+    r.querySelector('#bImp').addEventListener('change', async (e) => { try { const inc = JSON.parse(await e.target.files[0].text()); if (mode === 'demo') { mode = 'real'; localStorage.setItem(LS_MODE, 'real'); data = loadData(); } data = merge(data, normalize(inc)); checkQuests(); save(); closeSheet(); render(); toast('Importado!'); } catch { toast('Arquivo inválido'); } });
+    r.querySelector('#bDemo').addEventListener('click', () => { closeSheet(); setMode(mode === 'demo' ? 'real' : 'demo'); });
   });
+}
+function download(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500); }
 
-  // ---------- GitHub sync ----------
-  const b64encode = (str) => { const bytes = new TextEncoder().encode(str); let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(bin); };
-  const b64decode = (b64) => new TextDecoder().decode(Uint8Array.from(atob(b64.replace(/\s/g, '')), (c) => c.charCodeAt(0)));
+// ---------------- PIN ----------------
+async function hashPin(p) { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('grana:' + p)); return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join(''); }
+function lockIfNeeded() {
+  const h = localStorage.getItem(LS_PIN); if (!h) return;
+  $('#lock').hidden = false; setTimeout(() => $('#pinIn').focus(), 100);
+  let tries = 0;
+  const go = async () => { if (await hashPin($('#pinIn').value) === h) { $('#lock').hidden = true; $('#pinIn').value = ''; $('#pinMsg').textContent = ''; } else { tries++; $('#pinIn').value = ''; $('#pinMsg').textContent = tries > 4 ? 'Muitas tentativas. Espere 30 segundos.' : 'PIN errado'; if (tries > 4) { $('#pinGo').disabled = true; setTimeout(() => { $('#pinGo').disabled = false; tries = 0; $('#pinMsg').textContent = ''; }, 30000); } } };
+  $('#pinGo').onclick = go; $('#pinIn').onkeydown = (e) => { if (e.key === 'Enter') go(); };
+}
 
-  async function gh(method, body) {
-    const url = `https://api.github.com/repos/${encodeURIComponent(sync.owner)}/${encodeURIComponent(sync.repo)}/contents/${DATA_PATH}`;
-    const res = await fetch(url + (method === 'GET' ? `?t=${Date.now()}` : ''), {
-      method,
-      cache: 'no-store',
-      headers: {
-        Authorization: `Bearer ${sync.token}`,
-        Accept: 'application/vnd.github+json',
-        'X-GitHub-Api-Version': '2022-11-28',
-        ...(body ? { 'Content-Type': 'application/json' } : {}),
-      },
-      body: body ? JSON.stringify(body) : undefined,
-    });
-    return res;
-  }
-
-  function setDot(state) { const d = $('#syncDot'); d.className = 'sync-dot ' + (state || ''); }
-
-  let syncing = false, pending = false, syncTimer;
-  function scheduleSync() {
-    if (!sync.token) return;
-    clearTimeout(syncTimer);
-    syncTimer = setTimeout(() => doSync(), 1500);
-  }
-
-  async function doSync({ manual } = {}) {
-    if (!sync.token) { if (manual) openSettings(); return; }
-    if (!navigator.onLine) { setDot('err'); if (manual) toast('Sem internet — sincroniza quando voltar'); return; }
-    if (syncing) { pending = true; return; }
-    syncing = true; setDot('busy');
-    try {
-      for (let attempt = 0; attempt < 3; attempt++) {
-        const res = await gh('GET');
-        let remote = null, sha;
-        if (res.status === 404) {
-          // arquivo ainda não existe (ou repo/token errado — checado abaixo no PUT)
-        } else if (res.ok) {
-          const j = await res.json();
-          sha = j.sha;
-          remote = JSON.parse(b64decode(j.content || '') || '{}');
-        } else {
-          throw await ghError(res);
-        }
-        const merged = remote ? merge(data, remote) : data;
-        data = merged;
-        save({ silent: true });
-        if (remote && canon(merged) === canon(remote)) break; // nada a enviar
-        const put = await gh('PUT', {
-          message: `atualiza gastos (${new Date().toISOString()})`,
-          content: b64encode(JSON.stringify(merged, null, 1)),
-          ...(sha ? { sha } : {}),
-        });
-        if (put.ok) break;
-        if (put.status === 409 || put.status === 422) continue; // alguém salvou junto, tenta de novo
-        throw await ghError(put);
-      }
-      sync.lastSync = now(); saveSync();
-      setDot('ok'); render();
-      if (manual) toast('Sincronizado ✓');
-    } catch (err) {
-      console.warn(err);
-      setDot('err');
-      toast(err.message || 'Falha ao sincronizar');
-    } finally {
-      syncing = false;
-      if (pending) { pending = false; scheduleSync(); }
+// ---------------- sincronização GitHub ----------------
+function mergeList(a = [], b = []) { const m = new Map(); [...a, ...b].forEach((it) => { const c = m.get(it.id); if (!c || (it.updatedAt || 0) > (c.updatedAt || 0)) m.set(it.id, it); }); return [...m.values()]; }
+function merge(l, r) { const o = { ...l, v: 2 }; LISTS.forEach((k) => (o[k] = mergeList(l[k], r[k]))); o.settings = (r.settings?.updatedAt || 0) > (l.settings?.updatedAt || 0) ? { ...l.settings, ...r.settings } : l.settings; return o; }
+const canon = (d) => JSON.stringify(LISTS.map((k) => [...(d[k] || [])].sort((a, b) => String(a.id).localeCompare(String(b.id))))) + JSON.stringify(d.settings);
+const b64e = (s) => { const by = new TextEncoder().encode(s); let bin = ''; for (let i = 0; i < by.length; i += 0x8000) bin += String.fromCharCode.apply(null, by.subarray(i, i + 0x8000)); return btoa(bin); };
+const b64d = (b) => new TextDecoder().decode(Uint8Array.from(atob(b.replace(/\s/g, '')), (c) => c.charCodeAt(0)));
+async function gh(method, body, raw) {
+  return fetch(`https://api.github.com/repos/${encodeURIComponent(sync.owner)}/${encodeURIComponent(sync.repo)}/contents/${DATA_PATH}${method === 'GET' ? '?t=' + Date.now() : ''}`, {
+    method, cache: 'no-store',
+    headers: { Authorization: `Bearer ${sync.token}`, Accept: raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+}
+async function ghErr(res) { let m = ''; try { m = (await res.json()).message || ''; } catch {} return new Error(res.status === 401 ? 'Token inválido ou vencido.' : res.status === 403 ? 'Token sem permissão de escrita.' : res.status === 404 ? 'Repositório não encontrado (ou token sem acesso).' : `GitHub ${res.status} ${m}`); }
+function setDot(s) { $('#syncDot').className = 'sync-dot ' + (s || ''); }
+let syncing = false, pending = false, syncT;
+function scheduleSync() { if (!sync.token || mode !== 'real') return; clearTimeout(syncT); syncT = setTimeout(doSync, 1500); }
+async function doSync(manual) {
+  if (mode !== 'real') { if (manual) toast('No modo exemplo não sincroniza'); return; }
+  if (!sync.token) { if (manual) settingsSheet(); return; }
+  if (!navigator.onLine) { setDot('err'); if (manual) toast('Sem internet. Sincroniza quando voltar.'); return; }
+  if (syncing) { pending = true; return; }
+  syncing = true; setDot('busy');
+  try {
+    for (let i = 0; i < 3; i++) {
+      const res = await gh('GET');
+      let remote = null, sha;
+      if (res.ok) {
+        const j = await res.json(); sha = j.sha;
+        let txt = j.content ? b64d(j.content) : '';
+        if (!txt && j.size > 0) { const rr = await gh('GET', null, true); txt = await rr.text(); }
+        remote = txt ? normalize(JSON.parse(txt)) : null;
+      } else if (res.status !== 404) throw await ghErr(res);
+      const merged = remote ? merge(data, remote) : data;
+      data = merged; save({ silent: true });
+      if (remote && canon(merged) === canon(remote)) break;
+      const put = await gh('PUT', { message: 'atualiza dados', content: b64e(JSON.stringify(merged)), ...(sha ? { sha } : {}) });
+      if (put.ok) break;
+      if (put.status === 409 || put.status === 422) continue;
+      throw await ghErr(put);
     }
-  }
-  async function ghError(res) {
-    let msg = '';
-    try { msg = (await res.json()).message || ''; } catch {}
-    if (res.status === 401) return new Error('Token inválido ou expirado. Gere outro em Ajustes.');
-    if (res.status === 403) return new Error('O token não tem permissão de escrita nesse repositório.');
-    if (res.status === 404) return new Error('Repositório não encontrado (ou o token não tem acesso a ele).');
-    return new Error(`GitHub: ${res.status} ${msg}`);
-  }
+    sync.lastSync = now(); saveSync(); setDot('ok'); render();
+    if (manual) toast('Sincronizado');
+  } catch (e) { console.warn(e); setDot('err'); toast(e.message || 'Falha ao sincronizar'); }
+  finally { syncing = false; if (pending) { pending = false; scheduleSync(); } }
+}
+async function connectGitHub(r) {
+  const owner = r.querySelector('#gOwner').value.trim(), repo = r.querySelector('#gRepo').value.trim(), tok = r.querySelector('#gTok').value.trim() || sync.token;
+  const st = r.querySelector('#gStatus');
+  if (!owner || !repo || !tok) { st.textContent = 'Preencha usuário, repositório e token.'; return; }
+  st.textContent = 'Testando…';
+  try {
+    const res = await fetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`, { cache: 'no-store', headers: { Authorization: `Bearer ${tok}`, Accept: 'application/vnd.github+json' } });
+    if (!res.ok) throw await ghErr(res);
+    const info = await res.json();
+    if (!info.private) { st.textContent = 'Esse repositório é PÚBLICO. Por segurança, use um repositório privado.'; return; }
+    if (info.permissions && !info.permissions.push) throw new Error('O token não tem permissão de escrita (Contents: Read and write).');
+    sync = { owner, repo, token: tok }; saveSync();
+    st.textContent = 'Conectado! Sincronizando…';
+    await doSync(true);
+    st.textContent = `Conectado a ${owner}/${repo}.`;
+  } catch (e) { st.textContent = e.message; }
+}
+$('#syncBtn').addEventListener('click', () => doSync(true));
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') doSync(); });
+addEventListener('online', () => doSync());
 
-  $('#gConnect').addEventListener('click', async () => {
-    const owner = $('#gOwner').value.trim(), repo = $('#gRepo').value.trim(), tok = $('#gToken').value.trim();
-    if (!owner || !repo) { toast('Preencha usuário e repositório'); return; }
-    const token = tok && !tok.startsWith('••') ? tok : sync.token;
-    if (!token) { toast('Cole o token'); return; }
-    $('#gStatus').textContent = 'Testando conexão…';
-    try {
-      const r = await fetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`, {
-        cache: 'no-store', headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' },
-      });
-      if (!r.ok) throw await ghError(r);
-      const info = await r.json();
-      if (!info.private && !confirm('Atenção: esse repositório é PÚBLICO e qualquer pessoa veria seus gastos. Conectar mesmo assim?')) {
-        $('#gStatus').textContent = 'Cancelado. Deixe o repositório como Private.'; return;
-      }
-      if (info.permissions && !info.permissions.push) throw new Error('O token não tem permissão de escrita (Contents: Read and write).');
-      Object.assign(sync, { owner, repo, token, lastSync: 0 });
-      saveSync();
-      $('#gToken').value = '••••••••••••';
-      $('#gStatus').textContent = `Conectado a ${owner}/${repo} ${info.private ? '🔒' : ''}`;
-      await doSync({ manual: true });
-    } catch (err) {
-      $('#gStatus').textContent = '⚠️ ' + err.message;
-    }
-  });
-  $('#gDisconnect').addEventListener('click', () => {
-    if (!sync.token) return;
-    if (!confirm('Desconectar este aparelho? Os dados continuam aqui e no GitHub, só para de sincronizar.')) return;
-    sync = {}; saveSync(); setDot(''); openSettings(); render();
-  });
-  $('#syncBtn').addEventListener('click', () => doSync({ manual: true }));
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') doSync(); });
-  window.addEventListener('online', () => doSync());
+// ---------------- dados de exemplo (genéricos, sem nada pessoal) ----------------
+function demoData() {
+  const d = blank(), ym = ymOf(today()), prev = ymAdd(ym, -1), dd = new Date().getDate();
+  const ago = (n) => { const x = new Date(); x.setDate(x.getDate() - n); return dstr(x); };
+  d.settings.apelido = '';
+  d.incomes = [{ id: 'i1', nome: 'Salário PJ', tipo: 'fixo', valor: 520000, dia: 5 }, { id: 'i2', nome: 'Site da padaria', tipo: 'extra', valor: 120000, data: dayOf(ym, Math.min(28, dd + 8)), status: 'fechado' }, { id: 'i3', nome: 'Landing page', tipo: 'extra', valor: 80000, data: dayOf(ymAdd(ym, 1), 10), status: 'proposta' }];
+  d.bills = [{ id: 'b1', nome: 'Aluguel', valor: 150000, dia: dd, cat: 'casa' }, { id: 'b2', nome: 'Condomínio', valor: 42000, dia: Math.min(28, dd + 2), cat: 'casa' }, { id: 'b3', nome: 'Luz', valor: 16000, dia: 12, cat: 'casa', variavel: true }, { id: 'b4', nome: 'Internet', valor: 10000, dia: 15, cat: 'casa' }, { id: 'b5', nome: 'Terapia', valor: 15000, freq: 'semanal', dow: 5, cat: 'saude' }];
+  d.cards = [{ id: 'c1', nome: 'Cartão Laranja', tipo: 'cartao', venc: 10, limite: 300000, cor: '#f97316', manual: { [ym]: 42000 } }, { id: 'c2', nome: 'Cartão Roxo', tipo: 'cartao', venc: 20, limite: 250000, cor: '#7c5cff' }, { id: 'c3', nome: 'Crédito Benefício', tipo: 'credito', venc: 5, limite: 200000, cor: '#3b5bfd', onde: 'iFood, lojas de roupa, Airbnb, calçados' }];
+  d.debts = [{ id: 'd1', nome: 'Cartão de loja', tipo: 'loja', total: 15800, parcela: 5800, serasa: true, urgente: true, nota: 'nome negativado' }, { id: 'd2', nome: 'Amigo(a)', tipo: 'pessoa', total: 64000, nota: 'compras online' }, { id: 'd3', nome: 'Limite emergencial', tipo: 'juros', total: 35800 }, { id: 'd4', nome: 'Empréstimo A', tipo: 'emprestimo', total: 180000, parcela: 30000, dia: 15, nota: 'parcelas atrasadas, pedir acordo' }];
+  d.dreams = [{ id: 'r1', nome: 'Viagem', meta: 300000, prazo: ymAdd(ym, 7) }, { id: 'r2', nome: 'Reserva de emergência', meta: 500000, prazo: ymAdd(ym, 12) }];
+  const ex = (id, valor, desc, c, data, pag, extra = {}) => ({ id, valor, desc, cat: c, data, pag, parcelas: 1, createdAt: parseD(data).getTime() + 3600e3, ...extra });
+  d.expenses = [ex('e1', 3890, 'iFood', 'delivery', ago(0), 'c3'), ex('e2', 21240, 'Mercado', 'mercado', ago(1), 'pix'), ex('e3', 2740, 'Uber SP', 'transporte', ago(2), 'pix', { reemb: true }), ex('e4', 53400, 'Tênis', 'compras', `${ymAdd(ym, -2)}-08`, 'c3', { parcelas: 6 }), ex('e5', 8990, 'Remédio', 'remedios', ago(3), 'debito'), ex('e6', 26000, 'Roupas', 'compras', `${prev}-14`, 'c1', { parcelas: 4 }), ex('e7', 4590, 'Almoço', 'alimentacao', ago(4), 'c2'), ex('e8', 5990, 'Cinema', 'lazer', ago(5), 'c2')];
+  d.pays = [{ id: 'dep:a', kind: 'dream', ref: 'r1', date: ago(6), valor: 62000 }, { id: 'dep:b', kind: 'dream', ref: 'r2', date: ago(20), valor: 90000 }, { id: 'hit:a', kind: 'debt', ref: 'd4', date: ago(25), valor: 30000, onTime: true }];
+  d.events = Array.from({ length: 6 }, (_, i) => ({ id: 'ev' + i, t: parseD(ago(i)).getTime() + 7200e3, tipo: 'gasto', xp: 5 })).concat(['entradas', 'contas', 'cartoes', 'chefoes', 'sonhos'].map((k) => ({ id: 'q:' + k, t: parseD(ago(6)).getTime(), tipo: 'quest', xp: 40 })), [{ id: 'evx', t: parseD(ago(6)).getTime(), tipo: 'bonus', xp: 120 }]);
+  const start = parseD(today()).getTime();
+  ['bills', 'cards', 'incomes'].forEach((k) => d[k].forEach((x) => { x.createdAt = start; }));
+  d.debts.forEach((x) => { x.createdAt = start - 40 * 864e5; });
+  return normalize(d);
+}
 
-  // ---------- boot ----------
+// ---------------- navegação + mundo 3D ----------------
+let world = null;
+function route() {
+  const h = location.hash.replace('#', '');
+  tab = views[h] ? h : 'qg';
+  if (world) world.focus(tab);
   render();
-  if (sync.token) { setDot('ok'); doSync(); }
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
-})();
+}
+addEventListener('hashchange', () => { route(); scrollTo({ top: 0, behavior: 'smooth' }); });
+async function initWorld() {
+  try {
+    const t = document.createElement('canvas');
+    if (!(t.getContext('webgl2') || t.getContext('webgl'))) throw new Error('sem webgl');
+    const { createWorld } = await import('./world.js');
+    world = createWorld($('#world'), { onPick: (tb) => { location.hash = '#' + tb; } });
+    world.focus(tab);
+    render();
+  } catch (e) { console.warn('3D indisponível', e); $('#worldFallback').hidden = false; }
+}
+
+// ---------------- início ----------------
+checkQuests();
+route();
+lockIfNeeded();
+initWorld();
+if (sync.token && mode === 'real') { setDot('ok'); doSync(); }
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

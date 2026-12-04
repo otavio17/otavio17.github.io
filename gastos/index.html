@@ -4,179 +4,77 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Minha Grana</title>
-  <meta name="description" content="Controle pessoal de gastos">
-  <meta name="theme-color" content="#0d0f12">
+  <meta name="description" content="Controle pessoal de dinheiro em modo jogo">
+  <meta name="theme-color" content="#f6f7fb">
   <meta name="robots" content="noindex, nofollow">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Grana">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Sora:wght@500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <div class="app">
-    <header class="topbar">
-      <div class="brand">
-        <span class="brand-emoji" id="brandEmoji">💸</span>
-        <div>
-          <div class="hello" id="hello">E aí!</div>
-          <h1 id="appName">Minha Grana</h1>
-        </div>
-      </div>
-      <div class="top-actions">
-        <button class="icon-btn" id="syncBtn" aria-label="Sincronizar" title="Sincronizar">
-          <span class="sync-dot" id="syncDot"></span>
-          <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M12 4V1L8 5l4 4V6a6 6 0 0 1 6 6 6 6 0 0 1-.7 2.8l1.5 1.5A8 8 0 0 0 20 12a8 8 0 0 0-8-8Zm0 14a6 6 0 0 1-6-6c0-1 .25-1.97.7-2.8L5.2 7.7A8 8 0 0 0 4 12a8 8 0 0 0 8 8v3l4-4-4-4v3Z"/></svg>
-        </button>
-        <button class="icon-btn" id="settingsBtn" aria-label="Ajustes" title="Ajustes">
-          <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M19.4 13a7.5 7.5 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.3 7.3 0 0 0-1.7-1L15 3h-4l-.3 2.9a7.3 7.3 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1c.5.4 1.1.7 1.7 1L11 21h4l.3-2.9c.6-.3 1.2-.6 1.7-1l2.5 1 2-3.5L19.4 13ZM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Z" transform="translate(-1 0)"/></svg>
-        </button>
-      </div>
-    </header>
+  <div class="sky" aria-hidden="true"></div>
 
-    <nav class="month-nav">
-      <button class="icon-btn" id="prevMonth" aria-label="Mês anterior">‹</button>
-      <button class="month-label" id="monthLabel">—</button>
-      <button class="icon-btn" id="nextMonth" aria-label="Próximo mês">›</button>
-    </nav>
+  <header class="top">
+    <button class="me" id="meBtn" aria-label="Seu perfil e ajustes">
+      <span class="lvl-ring" id="lvlRing"><span id="lvlNum">1</span></span>
+      <span class="me-txt">
+        <span class="me-hello" id="hello">Olá</span>
+        <span class="me-title" id="lvlTitle">Novato</span>
+      </span>
+    </button>
+    <div class="xp" aria-label="Experiência">
+      <div class="xp-row"><span id="xpTxt">0 / 150 XP</span><span class="streak" id="streak" title="Dias seguidos usando o app"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M13.5 2s.9 3.2-1.3 5.6C10 10 8 11.6 8 14.6A4.3 4.3 0 0 0 12.3 19 4.5 4.5 0 0 0 17 14.4c0-1.8-.8-3.2-1.6-4.2.1 1.6-.6 2.8-1.7 3 .9-3.6-.1-8.2-.2-11.2Z"/></svg><b id="streakN">0</b></span></div>
+      <div class="xp-bar"><div class="xp-fill" id="xpFill"></div></div>
+    </div>
+    <button class="icon-btn" id="syncBtn" aria-label="Sincronizar">
+      <span class="sync-dot" id="syncDot"></span>
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M20 11a8 8 0 0 0-14.5-4.5M4 4v3h3M4 13a8 8 0 0 0 14.5 4.5M20 20v-3h-3"/></svg>
+    </button>
+  </header>
 
-    <section class="hero card">
-      <div class="hero-label">Gastei este mês</div>
-      <div class="hero-total" id="heroTotal">R$ 0,00</div>
-      <div class="hero-sub" id="heroSub"></div>
-      <div class="budget" id="budgetBox" hidden>
-        <div class="budget-bar"><div class="budget-fill" id="budgetFill"></div></div>
-        <div class="budget-text" id="budgetText"></div>
-      </div>
-      <div class="hero-stats">
-        <div><span class="stat-num" id="statCount">0</span><span class="stat-lbl">lançamentos</span></div>
-        <div><span class="stat-num" id="statAvg">R$ 0</span><span class="stat-lbl">média/dia</span></div>
-        <div><span class="stat-num" id="statTop">—</span><span class="stat-lbl">maior categoria</span></div>
-      </div>
-    </section>
+  <section class="world" id="world" aria-label="Mapa: toque numa construção para abrir a área">
+    <div class="world-fallback" id="worldFallback" hidden>Seu mapa 3D aparece aqui quando o aparelho suporta.</div>
+  </section>
 
-    <section class="card">
-      <div class="card-head">
-        <h2>Por categoria</h2>
-        <button class="chip-btn" id="clearFilter" hidden>limpar filtro ✕</button>
-      </div>
-      <div class="donut-wrap">
-        <svg class="donut" id="donut" viewBox="0 0 120 120" aria-hidden="true"></svg>
-        <div class="donut-center" id="donutCenter"></div>
-      </div>
-      <ul class="legend" id="legend"></ul>
-    </section>
+  <nav class="tabs" id="tabs" aria-label="Áreas">
+    <a href="#qg" data-tab="qg">QG</a>
+    <a href="#contas" data-tab="contas">Contas</a>
+    <a href="#cartoes" data-tab="cartoes">Cartões</a>
+    <a href="#chefoes" data-tab="chefoes">Chefões</a>
+    <a href="#sonhos" data-tab="sonhos">Sonhos</a>
+    <a href="#entradas" data-tab="entradas">Entradas</a>
+  </nav>
 
-    <section class="card">
-      <div class="card-head"><h2>Últimos 6 meses</h2></div>
-      <div class="bars" id="bars"></div>
-    </section>
+  <main class="main" id="main"></main>
 
-    <section class="card">
-      <div class="card-head">
-        <h2 id="listTitle">Lançamentos</h2>
-        <input class="search" id="search" type="search" placeholder="Buscar…" aria-label="Buscar gastos">
-      </div>
-      <div id="list"></div>
-    </section>
+  <button class="fab" id="fab" aria-label="Lançar gasto"><svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg></button>
 
-    <footer class="foot" id="foot"></footer>
+  <div class="sheet-bg" id="sheetBg" hidden>
+    <div class="sheet" id="sheet" role="dialog" aria-modal="true"></div>
   </div>
 
-  <button class="fab" id="fab" aria-label="Novo gasto">+</button>
-
-  <!-- Sheet: novo/editar gasto -->
-  <div class="sheet-backdrop" id="expenseSheet" hidden>
-    <form class="sheet" id="expenseForm" autocomplete="off">
-      <div class="sheet-grip"></div>
-      <h3 id="expenseTitle">Novo gasto</h3>
-      <label class="amount">
-        <span>R$</span>
-        <input id="fValor" inputmode="decimal" placeholder="0,00" required>
-      </label>
-      <input class="field" id="fDesc" placeholder="O que foi? (ex.: mercado, uber…)" maxlength="80">
-      <div class="field-label">Categoria</div>
-      <div class="chips" id="fCats"></div>
-      <div class="row2">
-        <label class="field-wrap"><span class="field-label">Data</span><input class="field" id="fData" type="date" required></label>
-        <label class="field-wrap"><span class="field-label">Pagamento</span>
-          <select class="field" id="fPag">
-            <option>Pix</option><option>Crédito</option><option>Débito</option><option>Dinheiro</option><option>Boleto</option><option>Outro</option>
-          </select>
-        </label>
-      </div>
-      <div class="sheet-actions">
-        <button type="button" class="btn ghost danger" id="fDelete" hidden>Excluir</button>
-        <button type="button" class="btn ghost" id="fCancel">Cancelar</button>
-        <button type="submit" class="btn primary">Salvar</button>
-      </div>
-    </form>
-  </div>
-
-  <!-- Sheet: ajustes -->
-  <div class="sheet-backdrop" id="settingsSheet" hidden>
-    <div class="sheet tall">
-      <div class="sheet-grip"></div>
-      <div class="sheet-top"><h3>Ajustes</h3><button class="icon-btn" data-close aria-label="Fechar">✕</button></div>
-
-      <h4>Do seu jeito</h4>
-      <div class="row2">
-        <label class="field-wrap"><span class="field-label">Nome do app</span><input class="field" id="sNome" maxlength="24"></label>
-        <label class="field-wrap"><span class="field-label">Seu nome</span><input class="field" id="sApelido" maxlength="24"></label>
-      </div>
-      <div class="row2">
-        <label class="field-wrap"><span class="field-label">Emoji</span><input class="field" id="sEmoji" maxlength="4"></label>
-        <label class="field-wrap"><span class="field-label">Orçamento mensal (R$)</span><input class="field" id="sOrc" inputmode="decimal" placeholder="opcional"></label>
-      </div>
-      <div class="field-label">Cor de destaque</div>
-      <div class="swatches" id="swatches"></div>
-      <div class="field-label">Tema</div>
-      <div class="seg" id="themeSeg">
-        <button data-theme="dark">Escuro</button><button data-theme="light">Claro</button><button data-theme="auto">Automático</button>
-      </div>
-
-      <h4>Categorias</h4>
-      <ul class="cat-list" id="catList"></ul>
-      <div class="cat-add">
-        <input class="field emoji-in" id="newCatEmoji" placeholder="🍕" maxlength="4">
-        <input class="field" id="newCatName" placeholder="Nova categoria" maxlength="24">
-        <input type="color" id="newCatColor" value="#ff7a59" aria-label="Cor">
-        <button class="btn primary sm" id="addCat">Adicionar</button>
-      </div>
-
-      <h4>Sincronizar celular ⇄ computador</h4>
-      <p class="muted">Seus dados ficam num repositório <b>privado</b> no seu GitHub. Só você (com seu token) consegue ler. Configure uma vez em cada aparelho.</p>
-      <ol class="steps">
-        <li><a id="lnkRepo" target="_blank" rel="noopener">Crie o repositório privado <b>meus-gastos-dados</b></a> (deixe <i>Private</i> marcado).</li>
-        <li><a id="lnkToken" target="_blank" rel="noopener">Crie um token</a>: em <i>Repository access</i> escolha <b>Only select repositories → meus-gastos-dados</b>. A permissão <i>Contents: Read and write</i> já vem marcada.</li>
-        <li>Cole o token aqui embaixo e toque em Conectar.</li>
-      </ol>
-      <div class="row2">
-        <label class="field-wrap"><span class="field-label">Usuário GitHub</span><input class="field" id="gOwner" autocapitalize="off" spellcheck="false"></label>
-        <label class="field-wrap"><span class="field-label">Repositório</span><input class="field" id="gRepo" autocapitalize="off" spellcheck="false"></label>
-      </div>
-      <label class="field-wrap"><span class="field-label">Token</span><input class="field" id="gToken" type="password" placeholder="github_pat_…" autocapitalize="off" spellcheck="false"></label>
-      <div class="sheet-actions left">
-        <button class="btn primary sm" id="gConnect">Conectar</button>
-        <button class="btn ghost sm" id="gDisconnect">Desconectar este aparelho</button>
-      </div>
-      <p class="muted" id="gStatus"></p>
-
-      <h4>Backup</h4>
-      <div class="sheet-actions left wrap">
-        <button class="btn ghost sm" id="expCsv">Exportar planilha (CSV)</button>
-        <button class="btn ghost sm" id="expJson">Exportar backup (JSON)</button>
-        <label class="btn ghost sm">Importar backup<input type="file" id="impJson" accept="application/json,.json" hidden></label>
-      </div>
-      <p class="muted small" id="install"></p>
+  <div class="lock" id="lock" hidden>
+    <div class="lock-box">
+      <div class="lock-logo">R$</div>
+      <h2>Minha Grana</h2>
+      <p>Digite seu PIN</p>
+      <input id="pinIn" type="password" inputmode="numeric" maxlength="8" autocomplete="off" aria-label="PIN">
+      <button class="btn primary" id="pinGo">Entrar</button>
+      <p class="muted small" id="pinMsg"></p>
     </div>
   </div>
 
+  <canvas class="fx" id="fx" aria-hidden="true"></canvas>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="app.js"></script>
+  <script type="module" src="app.js"></script>
 </body>
 </html>
