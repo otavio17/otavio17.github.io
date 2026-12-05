@@ -1026,6 +1026,21 @@ function renderContas() {
     </section>
   </div>`;
 }
+const BANDEIRAS = [['', 'Não sei / outra'], ['visa', 'Visa'], ['master', 'Mastercard'], ['elo', 'Elo'], ['amex', 'Amex'], ['hiper', 'Hipercard']];
+function brandMark(b) {
+  if (b === 'master') return '<span class="cc-brand master"><i></i><i></i></span>';
+  const t = { visa: 'VISA', elo: 'elo', amex: 'AMEX', hiper: 'Hiper' }[b];
+  return t ? `<span class="cc-brand txt ${b}">${t}</span>` : '';
+}
+function cardFace(c, i = 0, { mini, mid, bot, act } = {}) {
+  const col = c.cor || CARD_COLORS[i % CARD_COLORS.length];
+  return `<div class="cc ${mini ? 'mini' : ''}" style="--cc:${esc(col)};background:linear-gradient(135deg, ${esc(col)} 0%, ${shade(col, -0.18)} 55%, ${shade(col, -0.42)} 100%)" ${act || ''}>
+    <div class="cc-top"><span class="cc-name">${esc(c.nome)}</span><span class="cc-nfc" aria-hidden="true"></span></div>
+    <span class="cc-chip" aria-hidden="true"></span>
+    ${mid || ''}
+    <div class="cc-bot"><span class="cc-num">•••• ${esc(c.final || '····')}</span>${bot || ''}${brandMark(c.bandeira)}</div>
+  </div>`;
+}
 const CARD_COLORS = ['#f97316', '#7c5cff', '#3b5bfd', '#e5487a', '#12a571', '#151826'];
 function renderCartoes() {
   const ym = ymOf(today()), cs = cards();
@@ -1039,11 +1054,8 @@ function renderCartoes() {
     inst.filter((p) => p.n > 1 && p.ym >= ym).forEach((p) => { const k = p.e.id; if (!running[k] || p.ym < running[k].ym) running[k] = p; });
     const parc = Object.values(running);
     return `<div class="card tilt" style="padding:12px">
-      <div class="cc" style="background:linear-gradient(135deg, ${esc(col)}, ${shade(col, -0.35)})" data-act="edit-card" data-id="${esc(c.id)}" role="button" tabindex="0">
-        <div class="cc-top"><span class="cc-name">${esc(c.nome)}</span><span class="cc-chip"></span></div>
-        <div class="cc-mid"><span>Fatura de ${MES[parseD(ym + '-01').getMonth()]}${paid ? ' · paga' : ''}</span><b class="num">${money(fat)}</b></div>
-        <div class="cc-bot"><span>vence dia ${c.venc || 10}</span><span>${disp !== null ? `livre ${money(disp)}` : c.tipo === 'credito' ? 'crédito' : ''}</span></div>
-      </div>
+      ${cardFace(c, i, { act: `data-act="edit-card" data-id="${esc(c.id)}" role="button" tabindex="0"`, mid: `<div class="cc-mid"><span>Fatura de ${MES[parseD(ym + '-01').getMonth()]}${paid ? ' · paga ✓' : ''}</span><b class="num">${money(fat)}</b></div>`, bot: `<span>vence dia ${c.venc || 10}</span>` })}
+      <div class="cc-info"><div><span>Disponível</span><b class="num">${disp !== null ? money(Math.max(0, disp)) : '—'}</b></div><div><span>Limite</span><b class="num">${c.limite ? money(c.limite) : 'não informado'}</b></div><div><span>Próximas faturas</span><b class="num">${money(futuro)}</b></div></div>
       ${c.limite ? `<div style="padding:12px 4px 0"><div class="bar"><i style="width:${Math.min(100, usado / c.limite * 100)}%;background:${usado / c.limite > .85 ? '#e5484d' : esc(col)}"></i></div><div class="small muted" style="margin-top:5px">${Math.round(usado / c.limite * 100)}% do limite comprometido${usado / c.limite > .85 ? ' · evita usar esse' : ''}</div></div>` : ''}
       ${c.onde ? `<div style="padding:10px 4px 0"><div class="small muted" style="margin-bottom:6px">Onde dá pra usar</div><div class="chips">${c.onde.split(',').map((x) => x.trim()).filter(Boolean).map((x) => `<span class="pill blue">${esc(x)}</span>`).join('')}</div></div>` : ''}
       ${parc.length ? `<div style="padding:12px 4px 0"><div class="small muted" style="margin-bottom:6px">Parcelinhas rodando</div>${parc.map((p) => `<div style="margin-bottom:8px"><div style="display:flex;justify-content:space-between;font-size:13.5px;font-weight:600;gap:8px"><span>${esc(p.e.desc || cat(p.e.cat).nome)}</span><span class="num">${money(p.valor)}/mês</span></div><div class="bar" style="height:6px;margin:4px 0 2px"><i style="width:${(p.i - 1) / p.n * 100}%"></i></div><div class="small muted">${p.i - 1} de ${p.n} pagas · última em ${MES3[parseD(ymAdd(p.ym, p.n - p.i) + '-01').getMonth()]}</div></div>`).join('')}</div>` : ''}
@@ -1056,6 +1068,8 @@ function renderCartoes() {
   const inc = monthSummary(ym).inc;
   return `<div class="view">
     ${sectionHead('Cartões e créditos', 'Quanto cada um já comeu dos próximos meses antes de você passar de novo.', `<button class="btn primary" data-act="new-card">+ Cartão ou crédito</button>`)}
+    ${cs.length ? (() => { const fatT = cs.reduce((a, c) => a + invoice(c.id, ym), 0), limT = cs.reduce((a, c) => a + (c.limite || 0), 0), usoT = cs.reduce((a, c) => { const f = invoice(c.id, ym), pd = !!isPaid(payId('card', c.id, dayOf(ym, c.venc || 10))); return a + (pd ? 0 : f) + cardInstallments(c.id).filter((p) => p.ym > ym).reduce((x, p) => x + p.valor, 0); }, 0);
+      return `<section class="span-12"><div class="stat-grid" style="grid-template-columns:repeat(3,minmax(0,1fr))"><div class="stat"><span>Faturas deste mês</span><b>${moneyShort(fatT)}</b></div><div class="stat"><span>Limite livre (todos)</span><b>${limT ? moneyShort(Math.max(0, limT - usoT)) : '—'}</b></div><div class="stat"><span>Cartões</span><b>${cs.length}</b></div></div></section>`; })() : ''}
     ${cs.length ? `<section class="span-12"><div class="cc-grid">${cardHtml}</div></section>
     <section class="card span-12 tilt"><h2>Já comprometido nos próximos meses ${inc ? `<span class="muted">sua entrada: ${moneyShort(inc)}</span>` : ''}</h2>
       <div class="proj">${months.map((m, i) => { const s = tot[i].reduce((a, b) => a + b, 0); return `<div class="proj-row"><span class="muted" style="font-weight:700">${MES3[parseD(m + '-01').getMonth()]}</span><div class="proj-bar">${tot[i].map((v, j) => `<i style="width:${v / mx * 100}%;background:${esc(colOf(cs[j], j))}"></i>`).join('')}</div><span class="num" style="text-align:right;font-weight:700;${inc && s > inc * .5 ? 'color:#e5484d' : ''}">${money(s)}</span></div>`; }).join('')}</div>
@@ -1182,13 +1196,14 @@ function billForm(b) {
 function cardForm(c) {
   const isNew = !c; c = c || { id: uid(), createdAt: now(), nome: '', tipo: 'cartao', venc: 10, fecha: null, limite: 0, cor: '#3b5bfd', onde: '' };
   const ym = ymOf(today());
-  const F = { nome: { k: 'nome', label: 'Nome', ph: 'Itaú, Nubank, crédito da empresa…', auto: true }, tipo: { k: 'tipo', label: 'Tipo', type: 'select', options: [['cartao', 'Cartão de crédito'], ['credito', 'Crédito/benefício (funciona como cartão)']] }, venc: { k: 'venc', label: 'Vence dia', type: 'int', min: 1, max: 31 }, fecha: { k: 'fecha', label: 'Fecha dia (opcional)', type: 'int', min: 1, max: 31 }, limite: { k: 'limite', label: 'Limite total', type: 'money' }, manual: { k: 'manual', label: `Fatura de ${MES[new Date().getMonth()]} que já existe`, type: 'money' }, manual2: { k: 'manual2', label: `Fatura de ${MES[parseD(ymAdd(ym, 1) + '-01').getMonth()]} que já existe`, type: 'money' }, onde: { k: 'onde', label: 'Onde dá pra usar (separe por vírgula)', ph: 'iFood, C&A, Airbnb…' }, cor: { k: 'cor', label: 'Cor', type: 'color' } };
-  formSheet({ title: isNew ? 'Novo cartão ou crédito' : 'Editar cartão', obj: { ...c, manual: c.manual?.[ym] || 0, manual2: c.manual?.[ymAdd(ym, 1)] || 0 }, fields: Object.values(F), rows: [[F.nome], [F.tipo], [F.venc, F.fecha], [F.limite], [F.manual, F.manual2], [F.onde], [F.cor]],
+  const F = { nome: { k: 'nome', label: 'Nome', ph: 'Itaú, Nubank, crédito da empresa…', auto: true }, tipo: { k: 'tipo', label: 'Tipo', type: 'select', options: [['cartao', 'Cartão de crédito'], ['credito', 'Crédito/benefício (funciona como cartão)']] }, venc: { k: 'venc', label: 'Vence dia', type: 'int', min: 1, max: 31 }, fecha: { k: 'fecha', label: 'Fecha dia (opcional)', type: 'int', min: 1, max: 31 }, limite: { k: 'limite', label: 'Limite total', type: 'money' }, bandeira: { k: 'bandeira', label: 'Bandeira', type: 'select', options: BANDEIRAS }, final: { k: 'final', label: 'Últimos 4 números (opcional)', ph: '1234' }, manual: { k: 'manual', label: `Fatura de ${MES[new Date().getMonth()]} que já existe`, type: 'money' }, manual2: { k: 'manual2', label: `Fatura de ${MES[parseD(ymAdd(ym, 1) + '-01').getMonth()]} que já existe`, type: 'money' }, onde: { k: 'onde', label: 'Onde dá pra usar (separe por vírgula)', ph: 'iFood, C&A, Airbnb…' }, cor: { k: 'cor', label: 'Cor', type: 'color' } };
+  formSheet({ title: isNew ? 'Novo cartão ou crédito' : 'Editar cartão', obj: { ...c, manual: c.manual?.[ym] || 0, manual2: c.manual?.[ymAdd(ym, 1)] || 0 }, fields: Object.values(F), rows: [[F.nome], [F.tipo], [F.bandeira, F.final], [F.venc, F.fecha], [F.limite], [F.manual, F.manual2], [F.onde], [F.cor]],
     onSave: (v) => {
       if (!v.nome) { toast('Dá um nome pro cartão'); return false; }
       const manual = { ...(c.manual || {}) };
       [[ym, v.manual], [ymAdd(ym, 1), v.manual2]].forEach(([k, val]) => { if (val) manual[k] = val; else delete manual[k]; });
       const { manual2, ...rest } = v;
+      rest.final = String(v.final || '').replace(/\D/g, '').slice(-4);
       upsert('cards', { ...c, ...rest, manual, venc: v.venc || 10 }); toast('Cartão salvo');
     },
     onDelete: isNew ? null : () => remove('cards', c.id) });
@@ -1226,26 +1241,48 @@ function expenseSheet(exp, presetCard) {
     ${isNew ? `<div class="chips" style="margin-bottom:12px">${presets.map(([n, c]) => `<button type="button" class="chip" data-preset="${c}" data-n="${n}">${n}</button>`).join('')}</div>` : ''}
     <label class="field"><span>O que foi</span><input class="in" id="eDesc" maxlength="80" value="${esc(exp.desc)}" placeholder="ex.: mercado da semana"></label>
     <div class="field"><span>Categoria</span><div class="chips" id="eCats">${catOptions().map(([id, n]) => `<button type="button" class="chip ${id === sel ? 'on' : ''}" data-cat="${esc(id)}">${esc(n)}</button>`).join('')}</div></div>
-    <div class="two"><label class="field"><span>Pagou com</span><select class="in" id="ePag">${pays.map(([v, l]) => `<option value="${esc(v)}" ${v === exp.pag ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
-    <label class="field"><span>Data da compra</span><input class="in" id="eData" type="date" value="${esc(exp.data)}"></label></div>
-    <label class="field" id="eParcWrap"><span>Parcelas (no cartão)</span><select class="in" id="eParc">${Array.from({ length: 24 }, (_, i) => `<option value="${i + 1}" ${i + 1 === (exp.parcelas || 1) ? 'selected' : ''}>${i === 0 ? 'À vista' : (i + 1) + 'x'}</option>`).join('')}</select></label>
+    <div class="field"><span>Como pagou</span><div class="seg" id="eForma">${[['credito', '💳 Crédito'], ['debito', 'Débito'], ['pix', 'Pix'], ['dinheiro', 'Dinheiro']].map(([k, l]) => `<button type="button" data-f="${k}" class="${(isCard(exp.pag) ? 'credito' : exp.pag) === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+    <div id="eCredito">
+      <div class="field"><span>Qual cartão</span>${cards().length ? `<div class="cc-pick" id="eCards">${cards().map((c, i) => `<button type="button" class="cc-opt ${c.id === exp.pag ? 'on' : ''}" data-card="${esc(c.id)}">${cardFace(c, i, { mini: true })}</button>`).join('')}</div>` : `<div class="empty" style="padding:14px"><b>Nenhum cartão cadastrado</b><button type="button" class="btn sm primary" data-act="new-card" style="margin-top:8px">Cadastrar cartão</button></div>`}</div>
+      <div class="field"><span>Parcelas</span><div class="chips" id="eParcs">${[1, 2, 3, 4, 5, 6, 8, 10, 12].map((n) => `<button type="button" class="chip ${n === (exp.parcelas || 1) ? 'on' : ''}" data-n="${n}">${n === 1 ? 'À vista' : n + 'x'}</button>`).join('')}<select class="in mini-sel" id="eParcMais" aria-label="Outro número de parcelas"><option value="">mais…</option>${Array.from({ length: 24 }, (_, i) => i + 1).filter((n) => n > 12 || [7, 9, 11].includes(n)).map((n) => `<option value="${n}" ${n === exp.parcelas && ![1, 2, 3, 4, 5, 6, 8, 10, 12].includes(n) ? 'selected' : ''}>${n}x</option>`).join('')}</select></div></div>
+      <div class="parc-prev" id="eParcPrev"></div>
+    </div>
+    <label class="field"><span>Data da compra</span><input class="in" id="eData" type="date" value="${esc(exp.data)}"></label>
     <label class="toggle"><input type="checkbox" id="eReemb" ${exp.reemb ? 'checked' : ''}> Reembolsável pela empresa (ex.: transporte em SP)</label>
     <div class="sheet-actions">${isNew ? '' : '<button type="button" class="btn ghost left" data-del style="color:#e5484d">Excluir</button>'}<button type="button" class="btn ghost" data-close>Cancelar</button><button class="btn primary">${isNew ? 'Lançar +5 XP' : 'Salvar'}</button></div></form>`, (s) => {
-    const upd = () => { s.querySelector('#eParcWrap').style.display = isCard(s.querySelector('#ePag').value) ? '' : 'none'; };
-    upd(); s.querySelector('#ePag').addEventListener('change', upd);
+    let forma = isCard(exp.pag) ? 'credito' : exp.pag, cardSel = isCard(exp.pag) ? exp.pag : (cards()[0]?.id || null), nParc = exp.parcelas || 1;
+    const upd = () => {
+      s.querySelector('#eCredito').style.display = forma === 'credito' ? '' : 'none';
+      s.querySelectorAll('#eForma button').forEach((b) => b.classList.toggle('on', b.dataset.f === forma));
+      s.querySelectorAll('#eCards .cc-opt').forEach((b) => b.classList.toggle('on', b.dataset.card === cardSel));
+      s.querySelectorAll('#eParcs .chip').forEach((b) => b.classList.toggle('on', Number(b.dataset.n) === nParc));
+      const pv = s.querySelector('#eParcPrev'), c = byId('cards', cardSel), v = parseMoney(s.querySelector('#eValor').value);
+      if (!pv) return;
+      if (forma !== 'credito' || !c) { pv.innerHTML = ''; return; }
+      const first = invoiceYm(c, s.querySelector('#eData').value || today()), last = ymAdd(first, nParc - 1), mes = (m) => MES[parseD(m + '-01').getMonth()];
+      const disp = c.limite ? c.limite - (cardInstallments(c.id).filter((p) => p.ym >= ymOf(today())).reduce((a, p) => a + p.valor, 0) + (c.manual?.[ymOf(today())] || 0)) : null;
+      pv.innerHTML = `${v > 0 ? `<b>${nParc > 1 ? `${nParc}x de ${money(Math.round(v / nParc))}` : money(v) + ' à vista'}</b> · ` : ''}${nParc > 1 ? `da fatura de ${mes(first)} até ${mes(last)}` : `cai na fatura de ${mes(first)}`} (vence dia ${c.venc || 10})${disp !== null ? `<br><span class="${v > disp ? 'red-t' : 'muted'}">Limite livre: ${money(Math.max(0, disp))}${v > disp ? ' · passa do limite!' : ''}</span>` : ''}`;
+    };
+    upd();
+    s.querySelector('#eForma').addEventListener('click', (e) => { const b = e.target.closest('[data-f]'); if (!b) return; forma = b.dataset.f; sfx('tap'); upd(); });
+    s.querySelector('#eCards')?.addEventListener('click', (e) => { const b = e.target.closest('[data-card]'); if (!b) return; cardSel = b.dataset.card; sfx('tap'); upd(); });
+    s.querySelector('#eParcs').addEventListener('click', (e) => { const b = e.target.closest('[data-n]'); if (!b) return; nParc = Number(b.dataset.n); s.querySelector('#eParcMais').value = ''; upd(); });
+    s.querySelector('#eParcMais').addEventListener('change', (e) => { if (e.target.value) { nParc = Number(e.target.value); upd(); } });
+    s.querySelector('#eValor').addEventListener('input', upd); s.querySelector('#eData').addEventListener('change', upd);
     s.querySelector('#eCats').addEventListener('click', (e) => { const b = e.target.closest('[data-cat]'); if (!b) return; sel = b.dataset.cat; s.querySelectorAll('#eCats .chip').forEach((x) => x.classList.toggle('on', x === b)); });
     s.querySelectorAll('[data-preset]').forEach((b) => b.addEventListener('click', () => {
       sel = b.dataset.preset; s.querySelectorAll('#eCats .chip').forEach((x) => x.classList.toggle('on', x.dataset.cat === sel));
       if (!s.querySelector('#eDesc').value) s.querySelector('#eDesc').value = b.dataset.n;
-      if (sel === 'delivery') { const cr = cards().find((c) => /ifood/i.test(c.onde || '')); if (cr) { s.querySelector('#ePag').value = cr.id; upd(); } }
+      if (sel === 'delivery') { const cr = cards().find((c) => /ifood/i.test(c.onde || '')); if (cr) { forma = 'credito'; cardSel = cr.id; upd(); } }
       s.querySelector('#eValor').focus();
     }));
     s.querySelector('#expForm').addEventListener('submit', (e) => {
       e.preventDefault();
       const valor = parseMoney(s.querySelector('#eValor').value);
       if (!(valor > 0)) { toast('Digite o valor'); s.querySelector('#eValor').focus(); return; }
-      const pag = s.querySelector('#ePag').value; localStorage.setItem('grana.lastPag', pag);
-      const o = { ...exp, valor, desc: s.querySelector('#eDesc').value.trim(), cat: sel, pag, data: s.querySelector('#eData').value || today(), parcelas: isCard(pag) ? Number(s.querySelector('#eParc').value) : 1, reemb: s.querySelector('#eReemb').checked, createdAt: exp.createdAt || now() };
+      if (forma === 'credito' && !byId('cards', cardSel)) { toast('Escolha o cartão (ou cadastre um)'); return; }
+      const pag = forma === 'credito' ? cardSel : forma; localStorage.setItem('grana.lastPag', pag);
+      const o = { ...exp, valor, desc: s.querySelector('#eDesc').value.trim(), cat: sel, pag, data: s.querySelector('#eData').value || today(), parcelas: forma === 'credito' ? nParc : 1, reemb: s.querySelector('#eReemb').checked, createdAt: exp.createdAt || now() };
       upsert('expenses', o);
       if (isNew) {
         const todays = live('events').filter((ev) => ev.tipo === 'gasto' && dstr(new Date(ev.t)) === today()).length;

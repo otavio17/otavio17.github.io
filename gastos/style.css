@@ -576,3 +576,46 @@ body.locked-login > header, body.locked-login > .world, body.locked-login > main
 .pele-row span { margin-right: 4px; }
 .pele { width: 34px; height: 34px; border-radius: 50%; border: 3px solid var(--line); cursor: pointer; box-shadow: 0 2px 6px rgba(0,0,0,.25); }
 .pele.on { border-color: var(--gold); box-shadow: 0 0 0 3px rgba(245,184,46,.35); }
+
+/* ---------- v6: cartões de verdade + forma de pagamento ---------- */
+.cc { aspect-ratio: 1.586; min-height: 0; padding: 18px 20px; border-radius: 18px; box-shadow: 0 18px 34px rgba(0,0,0,.28), inset 0 1px 0 rgba(255,255,255,.25); cursor: pointer; }
+.cc::before { content: ""; position: absolute; inset: 0; background: radial-gradient(120% 80% at 0% 100%, rgba(255,255,255,.12), transparent 60%), repeating-linear-gradient(115deg, rgba(255,255,255,.035) 0 2px, transparent 2px 9px); pointer-events: none; }
+.cc .cc-chip { position: relative; z-index: 1; width: 40px; height: 30px; border-radius: 7px; background: linear-gradient(135deg, #fff0bf, #d9a93a 55%, #b9872a); box-shadow: inset 0 0 0 1px rgba(0,0,0,.15); }
+.cc .cc-chip::before { content: ""; position: absolute; inset: 7px 0; border-top: 1px solid rgba(0,0,0,.25); border-bottom: 1px solid rgba(0,0,0,.25); }
+.cc .cc-chip::after { content: ""; position: absolute; inset: 0 13px; border-left: 1px solid rgba(0,0,0,.25); border-right: 1px solid rgba(0,0,0,.25); }
+.cc .cc-nfc { width: 20px; height: 20px; border-radius: 50%; border: 2.5px solid rgba(255,255,255,.75); border-left-color: transparent; border-bottom-color: transparent; transform: rotate(45deg); opacity: .8; }
+.cc .cc-name { font: 800 18px var(--disp); letter-spacing: .2px; text-shadow: 0 1px 2px rgba(0,0,0,.2); }
+.cc .cc-mid b { font-size: 26px; }
+.cc .cc-bot { align-items: flex-end; opacity: 1; }
+.cc .cc-num { font: 600 14px ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: 1.5px; opacity: .92; }
+.cc-brand { margin-left: auto; }
+.cc-brand.txt { font: italic 900 18px/1 var(--font); letter-spacing: .5px; }
+.cc-brand.txt.elo, .cc-brand.txt.hiper { font-style: normal; font-weight: 800; }
+.cc-brand.master { display: inline-flex; }
+.cc-brand.master i { width: 22px; height: 22px; border-radius: 50%; background: #eb001b; opacity: .95; }
+.cc-brand.master i + i { background: #f79e1b; margin-left: -9px; mix-blend-mode: screen; }
+.cc-info { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 8px; padding: 12px 4px 0; }
+.cc-info span { display: block; font-size: 11.5px; color: var(--muted); }
+.cc-info b { font-size: 14px; }
+.cc.mini { width: 158px; padding: 10px 12px; border-radius: 12px; box-shadow: 0 8px 16px rgba(0,0,0,.25); }
+.cc.mini .cc-name { font-size: 13px; }
+.cc.mini .cc-chip { width: 24px; height: 18px; border-radius: 4px; }
+.cc.mini .cc-chip::before { inset: 4px 0; } .cc.mini .cc-chip::after { inset: 0 8px; }
+.cc.mini .cc-nfc { width: 13px; height: 13px; border-width: 2px; }
+.cc.mini .cc-num { font-size: 11px; letter-spacing: 1px; }
+.cc.mini .cc-brand.txt { font-size: 12px; } .cc.mini .cc-brand.master i { width: 14px; height: 14px; } .cc.mini .cc-brand.master i + i { margin-left: -6px; }
+.cc.mini::after { width: 120px; height: 120px; right: -40px; top: -60px; }
+.cc-pick { display: flex; gap: 10px; overflow-x: auto; padding: 4px 2px 10px; scroll-snap-type: x mandatory; }
+.cc-opt { flex: none; padding: 0; border: 0; background: none; border-radius: 14px; scroll-snap-align: start; opacity: .55; transform: scale(.94); transition: all .18s ease; outline: 3px solid transparent; outline-offset: 2px; }
+.cc-opt.on { opacity: 1; transform: none; outline-color: var(--gold); }
+.seg { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 6px; padding: 5px; border-radius: 14px; background: var(--soft); border: 1px solid var(--line); }
+.seg button { border: 0; background: transparent; color: var(--ink); font: 700 14px var(--font); padding: 10px 4px; border-radius: 10px; cursor: pointer; }
+.seg button.on { background: var(--acc); color: #fff; box-shadow: 0 4px 10px rgba(0,0,0,.2); }
+.mini-sel { width: auto; height: 34px; padding: 0 10px; border-radius: 999px; font-size: 13px; }
+.parc-prev { margin: -2px 0 12px; padding: 10px 12px; border-radius: 12px; background: var(--soft); font-size: 13.5px; line-height: 1.5; }
+.parc-prev:empty { display: none; }
+.red-t { color: var(--red-ink); font-weight: 700; }
+@media (max-width: 640px) { .cc-info b { font-size: 13px; } .cc .cc-mid b { font-size: 22px; } }
+.cc:not(.mini) { aspect-ratio: auto; min-height: 196px; gap: 8px; }
+.cc:not(.mini) .cc-chip { margin-top: 2px; }
+.cc-brand.master i + i { mix-blend-mode: normal; opacity: .9; }
