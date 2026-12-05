@@ -8,8 +8,6 @@ const LS_MODE = 'grana.mode';
 const LS_SYNC = 'grana.sync.v1';
 const LS_PIN = 'grana.pin';
 const LS_SEEN = 'grana.seenBadges';
-const DATA_PATH = 'gastos.json';
-const DEFAULT_OWNER = 'otavio17', DEFAULT_REPO = 'meus-gastos-dados';
 const LISTS = ['expenses', 'categories', 'bills', 'cards', 'debts', 'dreams', 'incomes', 'pays', 'events', 'investments'];
 const ACCENTS = ['#3b5bfd', '#7c5cff', '#12a571', '#f97316', '#e5487a', '#151826'];
 
@@ -301,7 +299,7 @@ function badges() {
 function quests() {
   return [
     { id: 'q:entradas', nome: 'Cadastrar o que entra (salário PJ, extras)', ok: live('incomes').length > 0, tab: 'entradas', xp: 40 },
-    { id: 'q:contas', nome: 'Cadastrar as contas fixas (aluguel, luz, psicólogo…)', ok: live('bills').length > 0, tab: 'contas', xp: 40 },
+    { id: 'q:contas', nome: 'Cadastrar as contas fixas (aluguel, luz, internet…)', ok: live('bills').length > 0, tab: 'contas', xp: 40 },
     { id: 'q:cartoes', nome: 'Cadastrar seus cartões e créditos', ok: live('cards').length > 0, tab: 'cartoes', xp: 40 },
     { id: 'q:chefoes', nome: 'Encarar os chefões (dívidas)', ok: live('debts').length > 0, tab: 'chefoes', xp: 40 },
     { id: 'q:sonhos', nome: 'Criar seu primeiro sonho com foto', ok: live('dreams').length > 0, tab: 'sonhos', xp: 40 },
@@ -639,7 +637,7 @@ async function initFB() {
         hideLogin();
         if (mode === 'demo') { mode = 'real'; localStorage.setItem(LS_MODE, 'real'); data = loadData(); route(); }
         if (!data.settings.apelido && u.displayName) { data.settings.apelido = u.displayName.split(' ')[0]; data.settings.updatedAt = now(); save({ silent: true }); render(); }
-        fbSync().then(() => maybeTutorial());
+        fbSync().then(() => migrateOldGitHub()).then(() => maybeTutorial());
         fbUnsub = FB.watch(u.uid, onRemote, (e) => { console.warn('watch', e); if (String(e.code).includes('permission')) { setDot('err'); toast('Esse e-mail não tem acesso. Fale comigo pra liberar.'); } });
       } else {
         localStorage.removeItem(LS_WAS);
@@ -1176,7 +1174,7 @@ const catOptions = () => data.categories.filter((c) => !c.deleted).sort((a, b) =
 
 function billForm(b) {
   const isNew = !b; b = b || { id: uid(), createdAt: now(), nome: '', valor: 0, dia: 10, cat: 'casa', freq: 'mensal', dow: 5 };
-  const F = { nome: { k: 'nome', label: 'Nome', ph: 'Aluguel, luz, psicólogo…', auto: true }, valor: { k: 'valor', label: 'Valor', type: 'money' }, freq: { k: 'freq', label: 'Repete', type: 'select', options: [['mensal', 'Todo mês'], ['semanal', 'Toda semana']] }, dia: { k: 'dia', label: 'Dia do mês', type: 'int', min: 1, max: 31 }, dow: { k: 'dow', label: 'Dia da semana (se semanal)', type: 'select', options: DOWL.map((d, i) => [i, d]) }, cat: { k: 'cat', label: 'Categoria', type: 'select', options: catOptions() }, variavel: { k: 'variavel', label: 'O valor muda todo mês (ex.: luz)', type: 'check' } };
+  const F = { nome: { k: 'nome', label: 'Nome', ph: 'Aluguel, luz, internet…', auto: true }, valor: { k: 'valor', label: 'Valor', type: 'money' }, freq: { k: 'freq', label: 'Repete', type: 'select', options: [['mensal', 'Todo mês'], ['semanal', 'Toda semana']] }, dia: { k: 'dia', label: 'Dia do mês', type: 'int', min: 1, max: 31 }, dow: { k: 'dow', label: 'Dia da semana (se semanal)', type: 'select', options: DOWL.map((d, i) => [i, d]) }, cat: { k: 'cat', label: 'Categoria', type: 'select', options: catOptions() }, variavel: { k: 'variavel', label: 'O valor muda todo mês (ex.: luz)', type: 'check' } };
   formSheet({ title: isNew ? 'Nova conta fixa' : 'Editar conta', obj: b, fields: Object.values(F), rows: [[F.nome], [F.valor, F.cat], [F.freq, F.dia], [F.dow], [F.variavel]],
     onSave: (v) => { if (!v.nome) { toast('Dá um nome pra conta'); return false; } upsert('bills', { ...b, ...v, dow: Number(v.dow), dia: v.dia || 1 }); toast('Conta salva'); },
     onDelete: isNew ? null : () => remove('bills', b.id) });
@@ -1406,26 +1404,18 @@ function settingsSheet() {
     <h3 style="font-size:17px;margin-top:20px">Segurança</h3>
     <p class="small muted" style="margin:-6px 0 10px">Um PIN pra abrir o app neste aparelho. Funciona sem internet.</p>
     <div class="two"><label class="field"><span>${localStorage.getItem(LS_PIN) ? 'Trocar PIN' : 'Criar PIN'} (4 a 8 números)</span><input class="in" id="sPin" inputmode="numeric" maxlength="8" type="password" autocomplete="new-password"></label><div class="field"><span>&nbsp;</span><div style="display:flex;gap:8px"><button class="btn sm primary" id="sPinSave">Salvar PIN</button>${localStorage.getItem(LS_PIN) ? '<button class="btn sm ghost" id="sPinDel">Remover</button>' : ''}</div></div></div>
-    <h3 style="font-size:17px;margin-top:20px">Sincronizar celular e computador</h3>
-    <p class="small muted" style="margin:-6px 0 10px">Seus dados vão pra um repositório <b>privado</b> no seu GitHub. 1) <a id="lnkRepo" target="_blank" rel="noopener">Crie o repositório privado</a>. 2) <a id="lnkTok" target="_blank" rel="noopener">Crie um token</a> e em "Repository access" escolha só esse repositório. 3) Cole aqui. Faça isso em cada aparelho.</p>
-    <div class="two"><label class="field"><span>Usuário GitHub</span><input class="in" id="gOwner" value="${esc(sync.owner || DEFAULT_OWNER)}" autocapitalize="off" spellcheck="false"></label><label class="field"><span>Repositório</span><input class="in" id="gRepo" value="${esc(sync.repo || DEFAULT_REPO)}" autocapitalize="off" spellcheck="false"></label></div>
-    <label class="field"><span>Token</span><input class="in" id="gTok" type="password" placeholder="${sync.token ? 'conectado (cole outro pra trocar)' : 'github_pat_…'}" autocapitalize="off" spellcheck="false" autocomplete="off"></label>
-    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm primary" id="gGo">Conectar</button>${sync.token ? '<button class="btn sm ghost" id="gOff">Desconectar</button>' : ''}</div>
-    <p class="small muted" id="gStatus">${mode === 'demo' ? 'No modo exemplo nada é sincronizado.' : sync.token ? `Conectado a ${esc(sync.owner)}/${esc(sync.repo)}${sync.lastSync ? ' · última vez ' + new Date(sync.lastSync).toLocaleString('pt-BR') : ''}` : 'Sem sincronização: os dados estão só neste aparelho.'}</p>
+    <h3 style="font-size:17px;margin-top:20px">Onde ficam seus dados</h3>
+    <p class="small muted" style="margin:-6px 0 10px">${fbUser ? `Tudo fica salvo na sua conta Google (Firebase) e aparece igual no celular e no computador. Só você acessa.` : 'Entre com o Google pra salvar seus dados na sua conta.'} Nada fica no GitHub nem no código do site.</p>
     <h3 style="font-size:17px;margin-top:20px">Backup</h3>
     <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm ghost" id="bJson">Baixar backup</button><button class="btn sm ghost" id="bCsv">Planilha de gastos</button><label class="btn sm ghost">Importar<input type="file" id="bImp" accept=".json,application/json" hidden></label><button class="btn sm ghost" id="bDemo">${mode === 'demo' ? 'Sair do modo exemplo' : 'Ver modo exemplo'}</button></div>
     <p class="small muted" style="margin-top:14px">${matchMedia('(display-mode: standalone)').matches ? '' : 'No celular: Compartilhar → "Adicionar à Tela de Início" (iPhone) ou menu ⋮ → "Instalar app" (Android). Aí ele abre como app e funciona offline.'}</p>
     <div class="sheet-actions"><button class="btn primary" data-close>Fechar</button></div>`, (r) => {
-    const links = () => { const o = r.querySelector('#gOwner').value.trim() || DEFAULT_OWNER, rp = r.querySelector('#gRepo').value.trim() || DEFAULT_REPO; r.querySelector('#lnkRepo').href = `https://github.com/new?name=${encodeURIComponent(rp)}&visibility=private`; r.querySelector('#lnkTok').href = `https://github.com/settings/personal-access-tokens/new?name=${encodeURIComponent('Minha Grana')}&target_name=${encodeURIComponent(o)}&expires_in=366&contents=write`; };
-    links(); r.querySelector('#gOwner').addEventListener('input', links); r.querySelector('#gRepo').addEventListener('input', links);
     const set = (k, v) => { data.settings[k] = v; data.settings.updatedAt = now(); save(); render(); };
     r.querySelector('#sApelido').addEventListener('change', (e) => set('apelido', e.target.value.trim()));
     r.querySelector('#sNome').addEventListener('change', (e) => set('nome', e.target.value.trim() || 'Minha Grana'));
     r.querySelector('#sAcc').addEventListener('click', (e) => { const b = e.target.closest('.sw'); if (!b) return; r.querySelectorAll('#sAcc .sw').forEach((x) => x.classList.toggle('on', x === b)); set('accent', b.dataset.c); });
     r.querySelector('#sPinSave').addEventListener('click', async () => { const p = r.querySelector('#sPin').value; if (!/^\d{4,8}$/.test(p)) { toast('Use de 4 a 8 números'); return; } localStorage.setItem(LS_PIN, await hashPin(p)); toast('PIN salvo'); closeSheet(); });
     r.querySelector('#sPinDel')?.addEventListener('click', () => { localStorage.removeItem(LS_PIN); toast('PIN removido'); closeSheet(); });
-    r.querySelector('#gGo').addEventListener('click', () => connectGitHub(r));
-    r.querySelector('#gOff')?.addEventListener('click', () => { sync = {}; saveSync(); setDot(''); closeSheet(); toast('Desconectado'); });
     r.querySelector('#bJson').addEventListener('click', () => download(`grana-backup-${today()}.json`, JSON.stringify(data), 'application/json'));
     r.querySelector('#bCsv').addEventListener('click', () => {
       const rows = [['Data', 'Descrição', 'Categoria', 'Pagamento', 'Parcelas', 'Reembolsável', 'Valor']].concat(live('expenses').sort((a, b) => a.data.localeCompare(b.data)).map((e) => [e.data, e.desc, cat(e.cat).nome, isCard(e.pag) ? cardName(e.pag) : e.pag, e.parcelas || 1, e.reemb ? 'sim' : '', (e.valor / 100).toFixed(2).replace('.', ',')]));
@@ -1447,72 +1437,26 @@ function lockIfNeeded() {
   $('#pinGo').onclick = go; $('#pinIn').onkeydown = (e) => { if (e.key === 'Enter') go(); };
 }
 
-// ---------------- sincronização GitHub ----------------
+// ---------------- dados: só Firebase ----------------
 function mergeList(a = [], b = []) { const m = new Map(); [...a, ...b].forEach((it) => { const c = m.get(it.id); if (!c || (it.updatedAt || 0) > (c.updatedAt || 0)) m.set(it.id, it); }); return [...m.values()]; }
 function merge(l, r) { const o = { ...l, v: 2 }; LISTS.forEach((k) => (o[k] = mergeList(l[k], r[k]))); o.settings = (r.settings?.updatedAt || 0) > (l.settings?.updatedAt || 0) ? { ...l.settings, ...r.settings } : l.settings; return o; }
 const canon = (d) => JSON.stringify(LISTS.map((k) => [...(d[k] || [])].sort((a, b) => String(a.id).localeCompare(String(b.id))))) + JSON.stringify(d.settings);
-const b64e = (s) => { const by = new TextEncoder().encode(s); let bin = ''; for (let i = 0; i < by.length; i += 0x8000) bin += String.fromCharCode.apply(null, by.subarray(i, i + 0x8000)); return btoa(bin); };
 const b64d = (b) => new TextDecoder().decode(Uint8Array.from(atob(b.replace(/\s/g, '')), (c) => c.charCodeAt(0)));
-async function gh(method, body, raw) {
-  return fetch(`https://api.github.com/repos/${encodeURIComponent(sync.owner)}/${encodeURIComponent(sync.repo)}/contents/${DATA_PATH}${method === 'GET' ? '?t=' + Date.now() : ''}`, {
-    method, cache: 'no-store',
-    headers: { Authorization: `Bearer ${sync.token}`, Accept: raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', ...(body ? { 'Content-Type': 'application/json' } : {}) },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-}
-async function ghErr(res) { let m = ''; try { m = (await res.json()).message || ''; } catch {} return new Error(res.status === 401 ? 'Token inválido ou vencido.' : res.status === 403 ? 'Token sem permissão de escrita.' : res.status === 404 ? 'Repositório não encontrado (ou token sem acesso).' : `GitHub ${res.status} ${m}`); }
 function setDot(s) { $('#syncDot').className = 'sync-dot ' + (s || ''); }
-let syncing = false, pending = false, syncT;
-function scheduleSync() { if (mode !== 'real') return; if (fbUser) { clearTimeout(fbT); fbT = setTimeout(fbSync, 1200); } if (!sync.token) return; clearTimeout(syncT); syncT = setTimeout(doSync, 1500); }
-async function doSync(manual) {
-  if (mode !== 'real') { if (manual) toast('No modo exemplo não sincroniza'); return; }
-  if (!sync.token) { if (manual) settingsSheet(); return; }
-  if (!navigator.onLine) { setDot('err'); if (manual) toast('Sem internet. Sincroniza quando voltar.'); return; }
-  if (syncing) { pending = true; return; }
-  syncing = true; setDot('busy');
+function scheduleSync() { if (mode !== 'real' || !fbUser) return; clearTimeout(fbT); fbT = setTimeout(fbSync, 1200); }
+// Migração única: se este aparelho ainda tem a conexão antiga do GitHub, traz os dados pro Firebase e apaga o token.
+async function migrateOldGitHub() {
+  if (!sync.token || !fbUser) return;
   try {
-    for (let i = 0; i < 3; i++) {
-      const res = await gh('GET');
-      let remote = null, sha;
-      if (res.ok) {
-        const j = await res.json(); sha = j.sha;
-        let txt = j.content ? b64d(j.content) : '';
-        if (!txt && j.size > 0) { const rr = await gh('GET', null, true); txt = await rr.text(); }
-        remote = txt ? normalize(JSON.parse(txt)) : null;
-      } else if (res.status !== 404) throw await ghErr(res);
-      const merged = remote ? merge(data, remote) : data;
-      data = merged; save({ silent: true });
-      if (remote && canon(merged) === canon(remote)) break;
-      const put = await gh('PUT', { message: 'atualiza dados', content: b64e(JSON.stringify(merged)), ...(sha ? { sha } : {}) });
-      if (put.ok) break;
-      if (put.status === 409 || put.status === 422) continue;
-      throw await ghErr(put);
-    }
-    sync.lastSync = now(); saveSync(); setDot('ok'); render();
-    if (manual) toast('Sincronizado');
-  } catch (e) { console.warn(e); setDot('err'); toast(e.message || 'Falha ao sincronizar'); }
-  finally { syncing = false; if (pending) { pending = false; scheduleSync(); } }
+    const res = await fetch(`https://api.github.com/repos/${encodeURIComponent(sync.owner)}/${encodeURIComponent(sync.repo)}/contents/gastos.json?t=${Date.now()}`, { cache: 'no-store', headers: { Authorization: `Bearer ${sync.token}`, Accept: 'application/vnd.github+json' } });
+    if (res.ok) { const j = await res.json(); if (j.content) { data = merge(data, normalize(JSON.parse(b64d(j.content)))); save({ silent: true }); render(); } }
+  } catch (e) { console.warn('migração', e); }
+  sync = {}; localStorage.removeItem(LS_SYNC);
+  await fbSync(); toast('Seus dados antigos agora estão no Firebase. O GitHub foi desligado.');
 }
-async function connectGitHub(r) {
-  const owner = r.querySelector('#gOwner').value.trim(), repo = r.querySelector('#gRepo').value.trim(), tok = r.querySelector('#gTok').value.trim() || sync.token;
-  const st = r.querySelector('#gStatus');
-  if (!owner || !repo || !tok) { st.textContent = 'Preencha usuário, repositório e token.'; return; }
-  st.textContent = 'Testando…';
-  try {
-    const res = await fetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`, { cache: 'no-store', headers: { Authorization: `Bearer ${tok}`, Accept: 'application/vnd.github+json' } });
-    if (!res.ok) throw await ghErr(res);
-    const info = await res.json();
-    if (!info.private) { st.textContent = 'Esse repositório é PÚBLICO. Por segurança, use um repositório privado.'; return; }
-    if (info.permissions && !info.permissions.push) throw new Error('O token não tem permissão de escrita (Contents: Read and write).');
-    sync = { owner, repo, token: tok }; saveSync();
-    st.textContent = 'Conectado! Sincronizando…';
-    await doSync(true);
-    st.textContent = `Conectado a ${owner}/${repo}.`;
-  } catch (e) { st.textContent = e.message; }
-}
-$('#syncBtn').addEventListener('click', () => { if (fbUser) fbSync().then(() => toast('Sincronizado com sua conta')); else if (sync.token) doSync(true); else showLogin('Entre com o Google pra salvar seus dados na nuvem e usar no celular e no computador.'); });
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { doSync(); fbSync(); if (curTheme() === 'auto') render(); } });
-addEventListener('online', () => doSync());
+$('#syncBtn').addEventListener('click', () => { if (fbUser) fbSync().then(() => toast('Sincronizado com sua conta')); else showLogin('Entre com o Google pra salvar seus dados na nuvem e usar no celular e no computador.'); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { fbSync(); if (curTheme() === 'auto') render(); } });
+addEventListener('online', () => fbSync());
 
 // ---------------- dados de exemplo (genéricos, sem nada pessoal) ----------------
 function demoData() {
@@ -1568,5 +1512,4 @@ setInterval(() => { if (curTheme() === 'auto' && document.visibilityState === 'v
 if (!localStorage.getItem('grana.auto.mig')) { localStorage.setItem('grana.auto.mig', '1'); if (!data.settings.theme || data.settings.theme === 'noite') { data.settings.theme = 'auto'; data.settings.updatedAt = now(); save({ silent: true }); render(); } }
 initFB();
 initWorld();
-if (sync.token && mode === 'real') { setDot('ok'); doSync(); }
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
