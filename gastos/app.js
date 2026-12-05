@@ -1,4 +1,4 @@
-/* Minha Grana v2 — controle financeiro em modo jogo.
+/* Minha Grana v3 — controle financeiro em modo jogo (herói, loja, jornada, batalhas).
  * Dados: localStorage deste aparelho (+ sincronização opcional com um repo PRIVADO do GitHub).
  * Nada pessoal fica no código publicado.
  */
@@ -125,15 +125,18 @@ function streakInfo() {
   [...days].sort().forEach((s) => { run = prev && diffDays(s, prev) === 1 ? run + 1 : 1; best = Math.max(best, run); prev = s; });
   return { cur, best };
 }
-function addEvent(tipo, xp, { id, ref, x, y, silent } = {}) {
+function addEvent(tipo, xp, { id, ref, x, y, silent, coins } = {}) {
   const before = levelInfo(totalXP()).n;
   const ev = { id: id || uid(), t: now(), tipo, xp, ref };
+  if (coins !== undefined) ev.coins = coins;
   const old = byId('events', ev.id);
-  if (old && !old.deleted) return;
+  if (old && !old.deleted) return false;
   upsert('events', ev);
-  if (xp > 0 && !silent) floatXP(`+${xp} XP`, x, y);
+  const c = evCoins(ev);
+  if ((xp > 0 || c > 0) && !silent) { floatXP(`${xp > 0 ? `+${xp} XP` : ''}${c > 0 ? ` +${c} ${coinIco(1)}` : ''}`, x, y); sfx('coin'); }
   const after = levelInfo(totalXP()).n;
   if (after > before) setTimeout(() => levelUp(after), 700);
+  return true;
 }
 function dropEvent(id) { const e = byId('events', id); if (e && !e.deleted) { e.deleted = true; e.updatedAt = now(); } }
 
@@ -306,13 +309,255 @@ function quests() {
 }
 function checkQuests() { quests().forEach((q) => { if (q.ok) addEvent('quest', q.xp, { id: q.id }); }); }
 
+// ---------------- jogo v3: moedas, loja, herói, missões diárias, baú, jornada, sons ----------------
+const LS_SOUND = 'grana.sound';
+const evCoins = (e) => (e.coins ?? Math.round((e.xp || 0) / 5));
+const totalCoins = () => live('events').reduce((a, e) => a + evCoins(e), 0);
+const hasEvent = (id) => { const e = byId('events', id); return !!(e && !e.deleted); };
+const hashStr = (s) => { let h = 2166136261; for (const ch of s) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
+const coinIco = (sm) => `<span class="coin${sm ? ' sm' : ''}"></span>`;
+
+const THEMES = [
+  { id: 'noite', nome: 'Noite', preco: 0, prev: 'radial-gradient(circle at 70% 30%, #4da8c3 0, transparent 40%), linear-gradient(160deg, #17406a, #0a1226)', dark: true },
+  { id: 'ceu', nome: 'Céu claro', preco: 0, prev: 'linear-gradient(160deg, #dfe7ff, #f4f6fb)' },
+  { id: 'por', nome: 'Pôr do sol', preco: 60, prev: 'linear-gradient(160deg, #ffb27a, #c0507a 45%, #1a0f2a)', dark: true },
+  { id: 'menta', nome: 'Menta', preco: 60, prev: 'linear-gradient(160deg, #b6ecd6, #f1faf6)' },
+  { id: 'algodao', nome: 'Algodão-doce', preco: 80, prev: 'linear-gradient(160deg, #f6c9e6, #e6d9fb)' },
+  { id: 'dourado', nome: 'Dourado', preco: 150, prev: 'radial-gradient(circle at 70% 30%, #f5d27a 0, transparent 45%), linear-gradient(160deg, #4a3a12, #0e0c18)', dark: true },
+];
+const SKIN_LIST = [
+  { id: 'azul', nome: 'Azul', preco: 0, cor: '#3b5bfd' }, { id: 'verde', nome: 'Verde', preco: 40, cor: '#12a571' },
+  { id: 'vermelho', nome: 'Vermelho', preco: 40, cor: '#e5484d' }, { id: 'ninja', nome: 'Ninja', preco: 80, cor: '#262a3d' },
+  { id: 'dourado', nome: 'Dourado', preco: 200, cor: '#f5b82e' },
+];
+const DECOR_LIST = [
+  { id: 'baloes', nome: 'Balões', preco: 40, ico: '🎈' }, { id: 'fonte', nome: 'Fonte', preco: 50, ico: '⛲' },
+  { id: 'lago', nome: 'Lago com pato', preco: 60, ico: '🦆' }, { id: 'cerejeiras', nome: 'Cerejeiras', preco: 70, ico: '🌸' },
+  { id: 'moinho', nome: 'Moinho', preco: 90, ico: '🌾' }, { id: 'farol', nome: 'Farol', preco: 120, ico: '💡' },
+];
+const SHOP = { temas: THEMES, heroi: SKIN_LIST, ilha: DECOR_LIST };
+const GEAR = [{ n: 2, nome: 'Boné' }, { n: 3, nome: 'Capa' }, { n: 4, nome: 'Espada e escudo' }, { n: 5, nome: 'Coroa' }, { n: 6, nome: 'Asas e aura' }];
+const curTheme = () => (THEMES.some((t) => t.id === data.settings.theme) ? data.settings.theme : 'noite');
+const curSkin = () => (SKIN_LIST.some((t) => t.id === data.settings.skin) ? data.settings.skin : 'azul');
+const curDecor = () => (Array.isArray(data.settings.decor) ? data.settings.decor : []);
+const skinColor = () => SKIN_LIST.find((x) => x.id === curSkin()).cor;
+const isOwned = (kind, id) => { const it = SHOP[kind].find((x) => x.id === id); return !!it && (it.preco === 0 || hasEvent(`compra:${kind}:${id}`)); };
+function xpToLevel(n) { const li = levelInfo(totalXP()); let need_ = li.need - li.cur; for (let k = li.n + 1; k < n; k++) need_ += need(k); return need_; }
+
+// sons sintetizados (sem arquivos)
+let soundOn = localStorage.getItem(LS_SOUND) !== 'off';
+let AC = null;
+function actx() { if (!AC) { try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch { return null; } } if (AC.state === 'suspended') AC.resume(); return AC; }
+function tone(f, t0, dur, type = 'square', vol = 0.06, f2) {
+  const a = actx(); if (!a) return;
+  const o = a.createOscillator(), g = a.createGain(), s = a.currentTime + t0;
+  o.type = type; o.frequency.setValueAtTime(f, s); if (f2) o.frequency.exponentialRampToValueAtTime(f2, s + dur);
+  g.gain.setValueAtTime(0.0001, s); g.gain.exponentialRampToValueAtTime(vol, s + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, s + dur);
+  o.connect(g).connect(a.destination); o.start(s); o.stop(s + dur + 0.03);
+}
+function noise(t0, dur, vol = 0.25) {
+  const a = actx(); if (!a) return;
+  const len = Math.floor(a.sampleRate * dur), b = a.createBuffer(1, len, a.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+  const src = a.createBufferSource(), f = a.createBiquadFilter(), g = a.createGain(), s = a.currentTime + t0;
+  src.buffer = b; f.type = 'lowpass'; f.frequency.setValueAtTime(2400, s); f.frequency.exponentialRampToValueAtTime(200, s + dur);
+  g.gain.value = vol; src.connect(f).connect(g).connect(a.destination); src.start(s);
+}
+const SFX = {
+  coin() { tone(988, 0, 0.08, 'square', 0.045); tone(1319, 0.07, 0.24, 'square', 0.045); },
+  hit() { noise(0, 0.2, 0.3); tone(260, 0, 0.28, 'sawtooth', 0.1, 55); },
+  level() { [523, 659, 784, 1047].forEach((f, i) => tone(f, i * 0.09, 0.18, 'square', 0.045)); tone(1568, 0.38, 0.5, 'triangle', 0.07); },
+  chest() { tone(220, 0, 0.4, 'triangle', 0.07, 880); [1319, 1568, 2093, 2637].forEach((f, i) => tone(f, 0.35 + i * 0.07, 0.25, 'sine', 0.05)); },
+  win() { [784, 988, 1175, 1568, 1976].forEach((f, i) => tone(f, i * 0.1, 0.26, 'square', 0.045)); },
+  buy() { tone(880, 0, 0.06, 'square', 0.04); tone(1175, 0.06, 0.06, 'square', 0.04); tone(1760, 0.12, 0.22, 'triangle', 0.06); },
+  tap() { tone(700, 0, 0.05, 'triangle', 0.025); },
+};
+function sfx(n) { if (!soundOn) return; try { SFX[n] && SFX[n](); } catch {} }
+const SOUND_ICO = (on) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4Z"/>${on ? '<path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/>' : '<path d="m17 9 5 6M22 9l-5 6"/>'}</svg>`;
+function setSound(on) { soundOn = on; localStorage.setItem(LS_SOUND, on ? 'on' : 'off'); paintSoundBtn(); if (on) sfx('coin'); }
+function paintSoundBtn() { const b = $('#soundBtn'); if (!b) return; b.innerHTML = SOUND_ICO(soundOn); b.setAttribute('aria-label', soundOn ? 'Som ligado (toque pra desligar)' : 'Som desligado (toque pra ligar)'); }
+
+// vidas: 5 corações, cada conta atrasada tira um
+function lateCount() { const ym = ymOf(today()); return [...agenda(ymAdd(ym, -1)), ...agenda(ym)].filter((i) => i.out && i.status === 'late').length; }
+
+// missões diárias de 1 minuto
+const visited = (k) => hasEvent(`visit:${k}:${today()}`);
+const DAILY_POOL = [
+  { key: 'gasto', ico: '+', nome: 'Lançar 1 gasto de hoje', sub: '10 segundos. Até o cafezinho conta.', auto: () => live('expenses').some((e) => e.data === today() || (e.createdAt && dstr(new Date(e.createdAt)) === today())), act: 'add', btn: 'Lançar' },
+  { key: 'contas', ico: 'C', nome: 'Espiar as contas da semana', sub: 'Só abrir a aba Contas já vale.', auto: () => visited('contas'), go: 'contas', btn: 'Abrir' },
+  { key: 'cartoes', ico: 'F', nome: 'Conferir as faturas', sub: 'Abra a aba Cartões e veja quanto já tem.', auto: () => visited('cartoes'), go: 'cartoes', btn: 'Abrir' },
+  { key: 'chefoes', ico: '!', nome: 'Encarar os chefões', sub: 'Só olhar já é coragem.', auto: () => visited('chefoes'), go: 'chefoes', btn: 'Abrir' },
+  { key: 'sonhos', ico: '★', nome: 'Visitar seus sonhos', sub: 'Olhe a foto e lembre por que você está nessa.', auto: () => visited('sonhos'), go: 'sonhos', btn: 'Abrir' },
+  { key: 'jornada', ico: 'M', nome: 'Ver o mapa da jornada do mês', sub: 'Quantas fases faltam pro castelo?', auto: () => visited('jornada'), act: 'goto', to: 'journey', btn: 'Ver' },
+  { key: 'saldo', ico: 'R$', nome: 'Abrir o app do banco e olhar o saldo', sub: 'Sem julgamento. Só olhar.', manual: true },
+  { key: 'respira', ico: '~', nome: 'Antes de comprar algo, respirar 1 minuto', sub: 'Pergunte: eu preciso ou só quero agora?', manual: true },
+  { key: 'guardar', ico: '$', nome: 'Guardar qualquer valor num sonho', sub: 'Até R$ 5 vale.', auto: () => live('pays').some((p) => p.kind === 'dream' && p.date === today()), need: () => live('dreams').length > 0, act: 'goto', to: 'dreams-go', btn: 'Guardar' },
+];
+function dailyList(day = today()) {
+  const pool = DAILY_POOL.filter((x) => x.key !== 'gasto' && (!x.need || x.need()));
+  const h = hashStr(day), picks = [DAILY_POOL[0]];
+  const a = h % pool.length; let b = Math.floor(h / 7) % pool.length; if (b === a) b = (b + 1) % pool.length;
+  picks.push(pool[a], pool[b]);
+  return picks.map((x) => { const id = `daily:${day}:${x.key}`; return { ...x, id, claimed: hasEvent(id), ok: !x.manual && x.auto() }; });
+}
+const dailyAllId = (day = today()) => `dailyall:${day}`;
+
+// baú semanal
+function chestInfo() {
+  const ws = weekStart(), id = `chest:${ws}`;
+  const ch = challenges().filter((c) => c.claimed).length;
+  const days = new Set(live('events').filter((e) => e.id.startsWith('dailyall:') && e.id.slice(9) >= ws).map((e) => e.id.slice(9))).size;
+  const opened = hasEvent(id);
+  return { id, opened, ready: !opened && (ch >= 2 || days >= 3), ch, days, coins: 40 + (hashStr(ws) % 51) };
+}
+
+// jornada: cada mês é um mundo
+const MUNDOS = ['Pico Nevado', 'Ilha do Carnaval', 'Floresta das Águas', 'Vale do Outono', 'Campos Floridos', 'Vila Junina', 'Montanha Gelada', 'Planície dos Ventos', 'Jardim da Primavera', 'Bosque Assombrado', 'Cânion Dourado', 'Reino das Luzes'];
+let jYm = ymOf(today());
+const CASTLE = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 21V9h2v2h2V9h2v2h2V7h2v4h2V9h2v2h2V9h2v12h-7v-5a2 2 0 0 0-4 0v5H3Z"/></svg>';
+function journeyHtml() {
+  const ym = jYm, ag = agenda(ym).filter((i) => i.out), n = ag.length, t = today();
+  const m = parseD(ym + '-01').getMonth(), wid = `world:${ym}`, claimed = hasEvent(wid);
+  const nextIdx = ag.findIndex((i) => !i.paid), allPaid = n > 0 && nextIdx < 0, paidN = ag.filter((i) => i.paid).length;
+  const W = 98, X0 = 56, H = 232;
+  const pts = ag.map((_, i) => [X0 + i * W, i % 2 ? 66 : 150]);
+  const cpt = [X0 + n * W + 10, 108];
+  const all = [...pts, cpt];
+  let segs = '';
+  for (let i = 0; i < all.length - 1; i++) {
+    const [x1, y1] = all[i], [x2, y2] = all[i + 1], mx = (x1 + x2) / 2;
+    const done = ag[i]?.paid;
+    segs += `<path d="M${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}" fill="none" stroke="${done ? '#12a571' : 'currentColor'}" stroke-width="${done ? 6 : 4}" stroke-linecap="round" ${done ? '' : 'stroke-dasharray="2 10" opacity=".45"'}/>`;
+  }
+  const width = cpt[0] + 70;
+  const nodes = ag.map((it, i) => {
+    const d = parseD(it.date), st = it.paid ? 'done' : i === nextIdx ? (it.status === 'late' ? 'late next' : 'next') : it.status === 'late' ? 'late' : 'future';
+    return `<button class="jnode ${st}" style="left:${pts[i][0]}px;top:${pts[i][1]}px" data-act="pay" data-pid="${esc(it.pid)}" title="${esc(it.nome)} · ${money(it.valor)}"><span class="stone"><span>${it.paid ? '✓' : d.getDate()}<small>${it.paid ? 'pago' : DOW[d.getDay()]}</small></span></span><span class="jl">${esc(it.nome)}</span><span class="jv">${moneyShort(it.valor)}</span></button>`;
+  }).join('');
+  const hx = nextIdx >= 0 ? pts[nextIdx] : cpt;
+  const castle = `<div class="jnode castle ${allPaid ? '' : 'locked'}" style="left:${cpt[0]}px;top:${cpt[1]}px"><span class="stone">${CASTLE}</span><span class="jl">${claimed ? 'Mundo conquistado!' : allPaid ? 'Castelo aberto' : 'Castelo do mês'}</span>${allPaid && !claimed ? `<button class="btn sm gold" data-act="world-claim" data-ym="${ym}" style="margin-top:2px">+50 ${coinIco(1)}</button>` : `<span class="jv">${claimed ? '✓' : '+50 moedas'}</span>`}</div>`;
+  const body = n ? `<div class="jwrap" id="jwrap" data-hx="${hx[0]}"><div class="jmap" style="width:${width}px;color:var(--muted)"><svg class="path" width="${width}" height="${H}" viewBox="0 0 ${width} ${H}" aria-hidden="true">${segs}</svg>${nodes}${castle}<div class="jhero" style="left:${hx[0]}px;top:${hx[1] - 40}px;--skin:${skinColor()}"></div></div></div>`
+    : `<div class="empty"><b>Mundo vazio</b>Cadastre contas fixas, cartões e parcelas: cada uma vira uma fase do mês.</div>`;
+  return `<section class="card span-12" id="journey"><div class="journey-h"><h2>Mundo de ${MES[m]}<span class="wname">${MUNDOS[m]} · ${paidN}/${n} fases${ym === ymOf(t) ? '' : ' · ' + parseD(ym + '-01').getFullYear()}</span></h2><div style="display:flex;gap:6px"><button class="btn sm ghost" data-act="j-prev" aria-label="Mundo anterior">‹</button><button class="btn sm ghost" data-act="j-next" aria-label="Próximo mundo">›</button></div></div>
+    <p class="small muted" style="margin:0 0 4px">Cada conta paga abre a próxima fase. Pague tudo e abra o castelo. Toque numa fase pra marcar como paga.</p>${body}</section>`;
+}
+
+// batalha contra o chefão
+const BOSS_COLORS = { pessoa: '#f5b82e', juros: '#f97316', banco: '#3b5bfd', loja: '#e5487a', emprestimo: '#7c5cff', outro: '#64748b' };
+function battle({ nome, cor, before, after, total, dmg }) {
+  return new Promise((res) => {
+    const pct = (v) => (total ? Math.max(0, v) / total * 100 : 0);
+    const el = document.createElement('div'); el.className = 'battle';
+    el.innerHTML = `<div class="arena" style="--skin:${skinColor()}"><div class="b-title">Batalha · ${esc(nome)}</div>
+      <div class="b-hp"><div class="hp"><i style="width:${pct(before)}%"></i></div><small><span>Vida do chefão</span><span class="b-left">${money(before)}</span></small></div>
+      <div class="b-hero"><div class="sw"></div><div class="bd"></div><div class="hd"></div></div>
+      <div class="b-boss" style="background:${esc(cor)}"><i class="l"></i><i class="r"></i><em></em></div>
+      <div class="b-slash"></div><div class="b-dmg">-${money(dmg)}</div>
+      <div class="b-win"><h2>VITÓRIA!</h2><p>Chefão derrotado · +200 XP</p></div>
+      <div class="b-tap">toque pra continuar</div></div>`;
+    document.body.appendChild(el);
+    const $b = (s) => el.querySelector(s);
+    requestAnimationFrame(() => { $b('.b-hero').classList.add('atk'); $b('.b-slash').classList.add('go'); $b('.b-dmg').classList.add('go'); $b('.hp > i').style.width = pct(after) + '%'; });
+    setTimeout(() => {
+      sfx('hit'); $b('.b-boss').classList.add('hurt'); world?.hit();
+      const f = document.createElement('div'); f.className = 'flash'; document.body.appendChild(f); setTimeout(() => f.remove(), 400);
+      $b('.b-left').textContent = money(Math.max(0, after));
+      if (navigator.vibrate) try { navigator.vibrate(60); } catch {}
+    }, 380);
+    if (after <= 0) setTimeout(() => { $b('.b-boss').classList.add('dead'); $b('.b-win').classList.add('go'); sfx('win'); lastPt = { x: innerWidth / 2, y: innerHeight / 2 }; confetti(220, ['#f5b82e', '#ffe38f', '#e5484d', '#7c5cff']); world?.cheer(); }, 1000);
+    let done = false;
+    const close = () => { if (done) return; done = true; el.remove(); res(); };
+    setTimeout(() => el.addEventListener('click', close), 500);
+    setTimeout(close, after <= 0 ? 4200 : 2500);
+  });
+}
+
+// loja
+let shopTab = 'temas';
+function shopSheet(tb) {
+  if (tb && SHOP[tb]) shopTab = tb;
+  const bal = totalCoins();
+  const items = SHOP[shopTab].map((it) => {
+    const own = isOwned(shopTab, it.id);
+    const eq = shopTab === 'temas' ? curTheme() === it.id : shopTab === 'heroi' ? curSkin() === it.id : curDecor().includes(it.id);
+    const prev = shopTab === 'temas' ? `<div class="prev" style="background:${it.prev}"></div>`
+      : shopTab === 'heroi' ? `<div class="prev" style="background:var(--soft2)"><div style="position:relative;width:50px;height:70px;--skin:${it.cor}"><div class="hp-body"></div><div class="hp-head"></div></div></div>`
+        : `<div class="prev" style="background:var(--soft2);font-size:40px">${it.ico}</div>`;
+    let btn;
+    if (!own) btn = `<button class="btn sm gold" data-act="buy" data-kind="${shopTab}" data-id="${it.id}" ${bal < it.preco ? 'disabled' : ''}>${coinIco(1)} ${it.preco}</button>${bal < it.preco ? `<span class="small muted">faltam ${it.preco - bal}</span>` : ''}`;
+    else if (shopTab === 'ilha') btn = `<button class="btn sm ${eq ? 'ghost' : 'primary'}" data-act="use" data-kind="ilha" data-id="${it.id}">${eq ? 'Guardar' : 'Colocar na ilha'}</button>`;
+    else btn = eq ? `<button class="btn sm ghost" disabled>Usando</button>` : `<button class="btn sm primary" data-act="use" data-kind="${shopTab}" data-id="${it.id}">Usar</button>`;
+    return `<div class="item ${eq ? 'eq' : ''}">${prev}<b>${esc(it.nome)}</b>${it.preco === 0 && !eq ? '<span class="small muted">grátis</span>' : ''}${btn}</div>`;
+  }).join('');
+  openSheet(`<h3>Loja</h3><div class="shop-bal"><span>Moedas vêm de pagar contas, missões, desafios e do baú da semana.</span><b>${coinIco()} ${bal}</b></div>
+    <div class="shop-tabs">${[['temas', 'Temas'], ['heroi', 'Herói'], ['ilha', 'Ilha']].map(([k, l]) => `<button data-act="shop-tab" data-id="${k}" class="${k === shopTab ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <div class="shop-grid">${items}</div>
+    <label class="toggle" style="margin-top:16px"><input type="checkbox" data-act="sound-toggle" ${soundOn ? 'checked' : ''}> Sons do jogo</label>
+    <div class="sheet-actions"><button class="btn primary" data-close>Fechar</button></div>`);
+}
+function buyItem(kind, id) {
+  const it = SHOP[kind]?.find((x) => x.id === id); if (!it || isOwned(kind, id)) return;
+  if (totalCoins() < it.preco) { toast('Moedas insuficientes'); return; }
+  addEvent('compra', 0, { id: `compra:${kind}:${id}`, ref: id, coins: -it.preco, silent: true });
+  sfx('buy'); confetti(90, ['#f5b82e', '#ffe38f', '#4da8c3']); toast(`${it.nome} é seu!`);
+  useItem(kind, id);
+}
+function useItem(kind, id) {
+  if (!isOwned(kind, id)) return;
+  const s = data.settings;
+  if (kind === 'temas') s.theme = id;
+  else if (kind === 'heroi') { s.skin = id; world?.cheer(); }
+  else { const d = new Set(curDecor()); d.has(id) ? d.delete(id) : d.add(id); s.decor = [...d]; }
+  s.updatedAt = now(); save(); render(); shopSheet();
+}
+
+// herói (card do QG)
+function heroPortrait(n, cor) {
+  return `<div class="hero-port"><div style="--skin:${cor}">${n >= 6 ? '<i class="hp-wing l"></i><i class="hp-wing r"></i>' : ''}<div class="hp-body"></div><div class="hp-head"></div>${n >= 5 ? '<div class="hp-crown"></div>' : n >= 2 ? '<div class="hp-cap"></div>' : ''}${n >= 4 ? '<div class="hp-sword"></div>' : ''}</div></div>`;
+}
+function heroCard() {
+  const li = levelInfo(totalXP()), nx = GEAR.find((g) => g.n > li.n);
+  return `<section class="card span-6 tilt" id="hero"><div class="hero-card">${heroPortrait(li.n, skinColor())}
+    <div><div class="small muted">Seu herói · nível ${li.n}</div><div style="font:800 26px/1.1 var(--disp)">${esc(li.title)}</div>
+    <div class="gear">${GEAR.map((g) => `<span class="${li.n >= g.n ? 'on' : ''}">${li.n >= g.n ? '✓' : 'nv ' + g.n} ${g.nome}</span>`).join('')}</div>
+    <div class="small" style="margin-bottom:10px">${nx ? `Próximo: <b>${nx.nome}</b> no nível ${nx.n}. Faltam <b>${xpToLevel(nx.n)} XP</b>.` : 'Equipamento completo. Lenda!'}</div>
+    <button class="btn sm gold" data-act="shop" data-id="heroi">Trocar visual</button></div></div></section>`;
+}
+function dailyCard() {
+  const ds = dailyList(), all = ds.every((x) => x.claimed), allId = dailyAllId(), bonus = hasEvent(allId);
+  return `<section class="card span-5 tilt" id="daily"><h2>Missões de hoje <span class="muted">1 minuto cada</span></h2><div class="daily">${ds.map((x) => {
+    const btn = x.claimed ? '<span class="pill green">feito</span>'
+      : x.manual ? `<button class="btn sm gold" data-act="daily-claim" data-id="${x.id}">Fiz! +15</button>`
+        : x.ok ? `<button class="btn sm gold" data-act="daily-claim" data-id="${x.id}">Pegar +15</button>`
+          : x.go ? `<a class="btn sm ghost" href="#${x.go}">${x.btn}</a>` : `<button class="btn sm ghost" data-act="${x.act}" data-to="${x.to || ''}">${x.btn}</button>`;
+    return `<div class="dq ${x.claimed ? 'claimed' : ''} ${x.ok || x.claimed ? 'ok' : ''}"><span class="ico">${x.claimed || x.ok ? '✓' : esc(x.ico)}</span><div><b>${esc(x.nome)}</b><small>${esc(x.sub)}</small></div>${btn}</div>`;
+  }).join('')}
+  <div class="daily-all"><span>${bonus ? 'Bônus do dia pego. Volta amanhã!' : 'Fez as 3? Bônus +20 XP e +10 moedas'}</span>${bonus ? '<span class="pill green">✓</span>' : `<button class="btn sm gold" data-act="daily-all" ${all ? '' : 'disabled'}>Bônus</button>`}</div></div></section>`;
+}
+function chestCard() {
+  const c = chestInfo();
+  const st = c.opened ? 'open' : c.ready ? 'ready' : 'locked';
+  return `<section class="card span-5 tilt" id="chest"><h2>Baú da semana <span class="muted">renova segunda</span></h2><div class="chest-card"><div class="chest ${st}"><div class="lid"></div><div class="box"></div><div class="clasp"></div></div>
+    <div>${c.opened ? '<b>Aberto!</b><div class="small muted">Semana que vem tem outro.</div>' : c.ready ? `<b>Pronto pra abrir!</b><div class="small muted" style="margin-bottom:8px">Tem entre 40 e 90 moedas dentro.</div><button class="btn gold" data-act="chest-open">Abrir baú</button>`
+      : `<b>Como abrir</b><div class="small muted" style="margin:4px 0 8px">Resgate 2 desafios da semana <b>ou</b> complete as 3 missões diárias em 3 dias.</div><div class="small">Desafios: <b>${Math.min(c.ch, 2)}/2</b> · Dias completos: <b>${Math.min(c.days, 3)}/3</b></div>`}</div></div></section>`;
+}
+function openChest() {
+  const c = chestInfo(); if (!c.ready) return;
+  const el = $('#chest .chest'); if (el) { el.classList.remove('ready'); el.classList.add('open'); }
+  sfx('chest');
+  setTimeout(() => {
+    addEvent('bau', 30, { id: c.id, coins: c.coins, silent: true });
+    floatXP(`+${c.coins} ${coinIco(1)} +30 XP`); confetti(160, ['#f5b82e', '#ffe38f', '#d39314']); toast(`Baú aberto: ${c.coins} moedas!`); save(); render();
+  }, 450);
+}
+
 // ---------------- efeitos ----------------
 let toastT;
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2600); }
 let lastPt = { x: innerWidth / 2, y: innerHeight / 2 };
 addEventListener('pointerdown', (e) => { lastPt = { x: e.clientX, y: e.clientY }; }, true);
 function floatXP(txt, x = lastPt.x, y = lastPt.y) {
-  const el = document.createElement('div'); el.className = 'float-xp'; el.textContent = txt;
+  const el = document.createElement('div'); el.className = 'float-xp'; el.innerHTML = txt;
   el.style.left = x + 'px'; el.style.top = (y - 20) + 'px';
   document.body.appendChild(el); setTimeout(() => el.remove(), 1400);
 }
@@ -332,7 +577,9 @@ function tick() {
 function levelUp(n) {
   const li = levelInfo(totalXP());
   const el = document.createElement('div'); el.className = 'levelup';
-  el.innerHTML = `<div class="levelup-box"><div class="lvl-big">${n}</div><h2>Subiu de nível!</h2><p class="muted">Agora você é <b>${esc(li.title)}</b>.</p><button class="btn primary">Bora!</button></div>`;
+  const g = GEAR.find((x) => x.n === n);
+  el.innerHTML = `<div class="levelup-box"><div class="lvl-big"><span>${n}</span></div><h2>Subiu de nível!</h2><p class="muted">Agora você é <b>${esc(li.title)}</b>.</p>${g ? `<div class="unlock">Novo equipamento: ${g.nome}! Olha seu herói na ilha.</div>` : ''}<button class="btn gold">Bora!</button></div>`;
+  sfx('level'); world?.cheer();
   document.body.appendChild(el);
   lastPt = { x: innerWidth / 2, y: innerHeight / 2 }; confetti(180);
   el.addEventListener('click', () => el.remove());
@@ -351,24 +598,35 @@ function render() {
   const s = data.settings;
   document.documentElement.style.setProperty('--acc', s.accent);
   document.documentElement.style.setProperty('--acc-d', shade(s.accent, -0.22));
-  document.documentElement.style.setProperty('--acc-l', shade(s.accent, 0.9));
+  const th = curTheme(), dark = !!THEMES.find((x) => x.id === th).dark;
+  document.body.dataset.theme = th;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#0b1530' : '#f4f6fb');
+  document.documentElement.style.setProperty('--acc-l', dark ? s.accent + '2e' : shade(s.accent, 0.9));
+  document.documentElement.style.setProperty('--acc-t', dark ? shade(s.accent, 0.5) : shade(s.accent, -0.22));
   const xp = totalXP(), li = levelInfo(xp), st = streakInfo();
   $('#lvlNum').textContent = li.n;
   $('#lvlRing').style.setProperty('--p', Math.round(li.cur / li.need * 100) + '%');
   $('#lvlTitle').textContent = li.title;
   const h = new Date().getHours();
   $('#hello').textContent = `${h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite'}${s.apelido ? ', ' + s.apelido : ''}`;
-  $('#xpTxt').textContent = `${li.cur} / ${li.need} XP · nível ${li.n}`;
+  $('#xpTxt').innerHTML = `${li.cur} / ${li.need} XP<span class="hide-m"> · nível ${li.n}</span>`;
   $('#xpFill').style.width = (li.cur / li.need * 100) + '%';
   $('#streakN').textContent = st.cur;
+  const lives = Math.max(0, 5 - lateCount());
+  $('#hearts').innerHTML = Array.from({ length: 5 }, (_, i) => `<i class="${i < lives ? '' : 'off'}"></i>`).join('');
+  $('#hearts').title = lives === 5 ? 'Vidas cheias: nenhuma conta atrasada' : `${5 - lives} conta(s) atrasada(s) tirando vida`;
+  $('#coinN').textContent = totalCoins();
+  const dl = dailyList(); $('#dotDaily').hidden = !dl.some((x) => !x.claimed && x.ok) && !(dl.every((x) => x.claimed) && !hasEvent(dailyAllId()));
+  $('#dotChest').hidden = !chestInfo().ready;
   document.title = s.nome || 'Minha Grana';
   document.body.dataset.tab = tab;
   $$('#tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab));
-  $('#main').innerHTML = (mode === 'demo' ? `<div class="card" style="margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;background:#fff5d9"><span><b>Modo exemplo.</b> Esses dados são de mentira, só pra você ver como funciona.</span><button class="btn sm dark" data-act="exit-demo">Usar com meus dados</button></div>` : '') + views[tab]();
+  $('#main').innerHTML = (mode === 'demo' ? `<div class="card demo-bar"><span><b>Modo exemplo.</b> Esses dados são de mentira, só pra você ver como funciona.</span><button class="btn sm dark" data-act="exit-demo">Usar com meus dados</button></div>` : '') + views[tab]();
   bindTilt();
+  const jw = $('#jwrap'); if (jw) jw.scrollLeft = Math.max(0, Number(jw.dataset.hx) - jw.clientWidth / 2);
   if (world) {
     const ag = agenda(ymOf(today()));
-    world.update({ billsDue: ag.filter((i) => i.out && !i.paid && ['today', 'soon', 'late'].includes(i.status)).length, billsLate: ag.filter((i) => i.out && i.status === 'late').length, bossHp: bossHpRatio(), dreamPct: dreamRatio(), cards: cards().length || 3, accent: s.accent });
+    world.update({ billsDue: ag.filter((i) => i.out && !i.paid && ['today', 'soon', 'late'].includes(i.status)).length, billsLate: ag.filter((i) => i.out && i.status === 'late').length, bossHp: bossHpRatio(), dreamPct: dreamRatio(), cards: cards().length || 3, accent: s.accent, level: li.n, skin: curSkin(), decor: curDecor(), theme: th });
   }
   const fresh = badges().filter((b) => b.ok && !seenBadges.has(b.id));
   if (fresh.length) {
@@ -385,17 +643,17 @@ function renderQG() {
   let mission;
   if (!m) mission = `<div class="mission"><span class="kicker">Missão de agora</span><h3>Tudo em dia por aqui</h3><p>Nenhuma conta pra hoje. Que tal guardar algo pros sonhos?</p><div class="mission-actions"><a class="btn white" href="#sonhos">Ver sonhos</a></div></div>`;
   else {
-    const btn = m.kind === 'pay' ? `<button class="btn ${m.urgent ? 'red' : 'primary'}" data-act="pay" data-pid="${esc(m.it.pid)}">Paguei! +XP</button>`
+    const btn = m.kind === 'pay' ? `<button class="btn ${m.urgent ? 'red' : 'primary'}" data-act="pay" data-pid="${esc(m.it.pid)}">${m.it.boss ? 'Atacar! (paguei)' : 'Paguei! +XP'}</button>`
       : m.kind === 'attack' ? `<button class="btn red" data-act="attack" data-id="${esc(m.d.id)}">Atacar</button>`
-        : m.kind === 'add' ? `<button class="btn primary" data-act="add">Lançar agora</button>`
+        : m.kind === 'add' ? `<button class="btn gold" data-act="add">Lançar agora</button>`
           : m.kind === 'reemb' ? `<a class="btn primary" href="#entradas">Ver reembolsos</a>`
             : `<button class="btn gold" data-act="deposit" data-id="${esc(m.d.id)}">Guardar</button>`;
     const val = m.it ? `<span class="val num">${money(m.it.valor)}</span>` : m.kind === 'attack' ? `<span class="val num">${money(m.d.total - m.d.pago)}</span>` : '';
-    mission = `<div class="mission ${m.urgent ? 'urgent' : ''}"><span class="kicker">Missão de agora · foca só nessa</span><h3>${esc(m.titulo)}</h3><p>${esc(m.sub)}</p><div class="mission-actions">${btn}${val}</div>
+    mission = `<div class="mission ${m.urgent ? 'urgent' : ''}"><span class="kicker">Missão principal · foca só nessa</span><h3>${esc(m.titulo)}</h3><p>${esc(m.sub)}</p><div class="mission-actions">${btn}${val}</div>
       ${ms.length > 1 ? `<div class="next-up">${ms.slice(1, 3).map((x) => `<div><span>Depois: ${esc(x.titulo)}</span><span>${x.it ? money(x.it.valor) : ''}</span></div>`).join('')}</div>` : ''}</div>`;
   }
   const ch = challenges();
-  const chHtml = ch.map((c) => `<div class="chal ${c.claimed ? 'done' : ''}"><div class="chal-ico" style="background:${c.bg};color:${c.cor}">${c.claimed ? '✓' : esc(c.txt)}</div><div><div style="font-weight:600">${esc(c.nome)}</div><div class="bar"><i style="width:${c.fail ? 100 : Math.round(c.prog / c.max * 100)}%;background:${c.fail ? '#e5484d' : c.cor}"></i></div>${c.hint ? `<div class="small muted" style="margin-top:3px">${c.hint}</div>` : ''}</div>${c.claimed ? `<span class="pill green">feito</span>` : c.done ? `<button class="btn sm gold" data-act="claim" data-id="${c.id}" data-xp="${c.xp}">+${c.xp} XP</button>` : `<span class="xp-tag">+${c.xp} XP</span>`}</div>`).join('');
+  const chHtml = ch.map((c) => `<div class="chal ${c.claimed ? 'done' : ''}"><div class="chal-ico" style="background:${c.cor}29;color:${c.cor}">${c.claimed ? '✓' : esc(c.txt)}</div><div><div style="font-weight:600">${esc(c.nome)}</div><div class="bar"><i style="width:${c.fail ? 100 : Math.round(c.prog / c.max * 100)}%;background:${c.fail ? '#e5484d' : c.cor}"></i></div>${c.hint ? `<div class="small muted" style="margin-top:3px">${c.hint}</div>` : ''}</div>${c.claimed ? `<span class="pill green">feito</span>` : c.done ? `<button class="btn sm gold" data-act="claim" data-id="${c.id}" data-xp="${c.xp}">+${c.xp} XP</button>` : `<span class="xp-tag">+${c.xp} XP</span>`}</div>`).join('');
   const bd = badges();
   const onboarding = qDone < q.length ? `<section class="card span-12 tilt"><h2>Comece sua aventura <span class="muted">${qDone}/${q.length} · cada uma vale +40 XP</span></h2><div class="list">${q.map((x) => `<a class="row click" href="#${x.tab}" style="text-decoration:none;color:inherit;grid-template-columns:34px minmax(0,1fr) auto"><span class="check ${x.ok ? 'on' : ''}">✓</span><span class="r-name" style="white-space:normal">${esc(x.nome)}</span><span class="xp-tag">${x.ok ? 'feito' : '+40 XP'}</span></a>`).join('')}</div>${mode === 'real' && !live('bills').length && !live('debts').length ? `<p class="small muted" style="margin:12px 0 0">Quer ver antes como fica cheio? <button class="link-btn" data-act="enter-demo">Abrir modo exemplo</button></p>` : ''}</section>` : '';
   const catSpend = {};
@@ -405,7 +663,10 @@ function renderQG() {
   return `<div class="view">
     ${onboarding}
     <section class="span-7">${mission}</section>
-    <section class="card span-5 tilt"><h2>Sobra prevista em ${MES[new Date().getMonth()]}</h2>
+    ${dailyCard()}
+    ${journeyHtml()}
+    ${heroCard()}
+    <section class="card span-6 tilt"><h2>Sobra prevista em ${MES[new Date().getMonth()]}</h2>
       <div class="big num ${sm.sobra < 0 ? 'neg' : ''}">${money(sm.sobra)}</div>
       <div class="small muted" style="margin-top:6px">${sm.inc ? 'Entradas menos contas, faturas, parcelas, gastos à vista e o que foi pros sonhos.' : 'Cadastre suas entradas pra ver quanto sobra.'}</div>
       <div class="stat-grid">
@@ -415,9 +676,10 @@ function renderQG() {
         <div class="stat"><span>Pros sonhos</span><b>${moneyShort(sm.dreams)}</b></div>
       </div></section>
     <section class="card span-7 tilt"><h2>Desafios da semana <span class="muted">renova toda segunda</span></h2>${chHtml}</section>
-    <section class="card span-5 tilt"><h2>Gastos do mês por categoria</h2>${cs.length ? `<div class="list">${cs.slice(0, 6).map(([id, v]) => `<div><div style="display:flex;justify-content:space-between;font-size:14px;font-weight:600;margin-bottom:4px"><span>${esc(cat(id).nome)}</span><span class="num">${money(v)}</span></div><div class="bar"><i style="width:${(v / csMax * 100).toFixed(1)}%;background:${esc(cat(id).cor)}"></i></div></div>`).join('')}</div>` : `<div class="empty"><b>Nada lançado ainda</b>Toque no + pra lançar seu primeiro gasto.</div>`}</section>
-    <section class="card span-7 tilt"><h2>Conquistas <span class="muted">${bd.filter((b) => b.ok).length}/${bd.length}</span></h2><div class="badges">${bd.map((b) => `<div class="badge ${b.ok ? '' : 'locked'}"><div class="medal">${esc(b.s)}</div><b>${esc(b.nome)}</b><small>${esc(b.sub)}</small></div>`).join('')}</div></section>
-    <section class="card span-5 tilt"><h2>Últimos gastos <button class="link-btn" data-act="add">+ lançar</button></h2>${recent.length ? `<div class="list">${recent.map(expRow).join('')}</div>` : `<div class="empty">Seus gastos aparecem aqui.</div>`}</section>
+    ${chestCard()}
+    <section class="card span-7 tilt"><h2>Conquistas <span class="muted">${bd.filter((b) => b.ok).length}/${bd.length}</span></h2><div class="badges">${bd.map((b) => `<div class="badge ${b.ok ? '' : 'locked'}"><div class="medal"><span>${esc(b.s)}</span></div><b>${esc(b.nome)}</b><small>${esc(b.sub)}</small></div>`).join('')}</div></section>
+    <section class="card span-5 tilt"><h2>Gastos do mês por categoria</h2>${cs.length ? `<div class="list">${cs.slice(0, 6).map(([id, v]) => `<div><div style="display:flex;justify-content:space-between;font-size:14px;font-weight:600;margin-bottom:4px"><span>${esc(cat(id).nome)}</span><span class="num">${money(v)}</span></div><div class="bar"><i style="width:${(v / csMax * 100).toFixed(1)}%;background:${esc(cat(id).cor)}"></i></div></div>`).join('')}</div>` : `<div class="empty"><b>Nada lançado ainda</b>Toque no + dourado pra lançar seu primeiro gasto.</div>`}</section>
+    <section class="card span-12 tilt"><h2>Últimos gastos <button class="link-btn" data-act="add">+ lançar</button></h2>${recent.length ? `<div class="list">${recent.map(expRow).join('')}</div>` : `<div class="empty">Seus gastos aparecem aqui.</div>`}</section>
   </div>`;
 }
 const CAT_ICONS = {
@@ -520,12 +782,12 @@ function renderChefoes() {
   const ds = debtsSorted();
   const total = ds.reduce((a, d) => a + d.total, 0), left = ds.reduce((a, d) => a + Math.max(0, d.total - d.pago), 0);
   const dead = ds.filter((d) => d.pago >= d.total).length;
-  const colors = { pessoa: '#f5b82e', juros: '#f97316', banco: '#3b5bfd', loja: '#e5487a', emprestimo: '#7c5cff', outro: '#64748b' };
+  const colors = BOSS_COLORS;
   const tipos = { pessoa: 'pessoa', juros: 'juros todo dia', banco: 'banco', loja: 'loja / cartão de loja', emprestimo: 'empréstimo', outro: 'outro' };
   return `<div class="view">
     ${sectionHead('Chefões', 'Cada dívida é um chefão. Cada pagamento tira vida dele. A ordem já vem pensada.', `<button class="btn primary" data-act="new-debt">+ Chefão</button>`)}
     <section class="card span-4 tilt"><h2>Vida total dos chefões</h2><div class="big num">${money(left)}</div><div class="hp" style="margin-top:12px"><i style="width:${total ? left / total * 100 : 0}%"></i></div><div class="small muted" style="margin-top:8px">${dead} de ${ds.length} derrotados · ${money(total - left)} já pagos</div></section>
-    <section class="card span-8 tilt"><h2>Por que essa ordem?</h2><div style="display:grid;gap:6px;color:#4a5068;font-size:14px">
+    <section class="card span-8 tilt"><h2>Por que essa ordem?</h2><div style="display:grid;gap:6px;color:var(--muted);font-size:14px">
       <span><b>1.</b> O que está no Serasa ou é urgente sai primeiro. Vitória rápida dá gás.</span>
       <span><b>2.</b> Pessoas antes de banco.</span>
       <span><b>3.</b> Depois o que cobra juros todo dia (cheque especial, limite estourado).</span>
@@ -723,12 +985,18 @@ function togglePay(pid) {
   const it = agenda(ymOf(date)).find((x) => x.pid === pid);
   const valor = it ? it.valor : 0;
   const onTime = today() <= date;
+  const dBefore = kind === 'debt' && byId('debts', id) ? byId('debts', id).total - debtPaid(id) : 0;
   upsert('pays', { id: pid, kind, ref: id, date: today(), due: date, valor, onTime });
   if (kind === 'inc') { addEvent('recebi', 10, { id: 'xp:' + pid }); confetti(60, ['#12a571', '#f5b82e']); toast('Dinheiro na conta!'); }
   else {
     addEvent('pagar', onTime ? (kind === 'card' ? 40 : 30) : 10, { id: 'xp:' + pid });
-    confetti(onTime ? 90 : 40);
-    if (kind === 'debt') { world?.hit(); afterDebtHit(id); }
+    if (kind === 'debt') {
+      const d = byId('debts', id);
+      save(); render();
+      if (d) battle({ nome: d.nome, cor: BOSS_COLORS[d.tipo] || '#7c5cff', before: dBefore, after: d.total - debtPaid(id), total: d.total, dmg: valor }).then(() => afterDebtHit(id));
+      return;
+    }
+    confetti(onTime ? 90 : 40); world?.cheer();
     toast(onTime ? 'Paga em dia!' : 'Paga. Antes tarde do que nunca.');
   }
   save(); render();
@@ -736,8 +1004,7 @@ function togglePay(pid) {
 function afterDebtHit(id) {
   const d = byId('debts', id); if (!d) return;
   if (debtPaid(id) >= d.total) {
-    addEvent('derrotou', 200, { id: 'xp:defeat:' + id });
-    setTimeout(() => { lastPt = { x: innerWidth / 2, y: innerHeight / 3 }; confetti(220); toast(`Chefão ${d.nome} derrotado!`); }, 350);
+    if (addEvent('derrotou', 200, { id: 'xp:defeat:' + id, coins: 50 })) { toast(`Chefão ${d.nome} derrotado! +50 moedas`); save(); render(); }
   }
   setTimeout(() => { const el = document.getElementById('boss-' + id); if (el) { el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); } }, 30);
 }
@@ -745,11 +1012,11 @@ function attack(id) {
   const d = byId('debts', id); if (!d) return;
   const left = d.total - debtPaid(id);
   amountSheet({ title: `Atacar ${esc(d.nome)}`, sub: `Vida restante: ${money(left)}. Quanto você pagou?`, btn: 'Atacar!', cls: 'red', preset: d.parcela ? Math.min(d.parcela, left) : left, onOk: (v) => {
-    const pid = 'hit:' + uid();
-    upsert('pays', { id: pid, kind: 'debt', ref: id, date: today(), valor: Math.min(v, left), onTime: true });
-    addEvent('golpe', Math.min(100, 20 + Math.floor(v / 5000) * 5), { id: 'xp:' + pid });
-    world?.hit(); confetti(70, ['#e5484d', '#f97316', '#f5b82e']);
-    save(); render(); afterDebtHit(id);
+    const pid = 'hit:' + uid(), dmg = Math.min(v, left);
+    upsert('pays', { id: pid, kind: 'debt', ref: id, date: today(), valor: dmg, onTime: true });
+    addEvent('golpe', Math.min(100, 20 + Math.floor(v / 5000) * 5), { id: 'xp:' + pid, silent: true });
+    save(); render();
+    battle({ nome: d.nome, cor: BOSS_COLORS[d.tipo] || '#7c5cff', before: left, after: left - dmg, total: d.total, dmg }).then(() => { floatXP(`+${Math.min(100, 20 + Math.floor(v / 5000) * 5)} XP`, innerWidth / 2, innerHeight / 2); sfx('coin'); afterDebtHit(id); });
   } });
 }
 function deposit(id, preset) {
@@ -789,10 +1056,31 @@ document.addEventListener('click', (e) => {
   else if (a === 'cal-next') { calYm = ymAdd(calYm, 1); calSel = null; render(); }
   else if (a === 'cal-day') { calSel = calSel === t.dataset.d ? null : t.dataset.d; render(); }
   else if (a === 'cal-all') { calSel = null; render(); }
+  else if (a === 'shop') shopSheet(id);
+  else if (a === 'shop-tab') { sfx('tap'); shopSheet(id); }
+  else if (a === 'buy') buyItem(t.dataset.kind, id);
+  else if (a === 'use') { sfx('tap'); useItem(t.dataset.kind, id); }
+  else if (a === 'daily-claim') { if (addEvent('diaria', 15, { id, coins: 5 })) { confetti(60, ['#f5b82e', '#4da8c3']); save(); render(); } }
+  else if (a === 'daily-all') { if (dailyList().every((x) => x.claimed) && addEvent('diarias', 20, { id: dailyAllId(), coins: 10 })) { confetti(140, ['#f5b82e', '#ffe38f', '#12a571']); toast('Dia completo! Mais perto do baú.'); save(); render(); } }
+  else if (a === 'chest-open') openChest();
+  else if (a === 'chest' || a === 'daily' || a === 'goto' || a === 'journey') goTo(a === 'goto' ? t.dataset.to : a);
+  else if (a === 'j-prev' || a === 'j-next') { jYm = ymAdd(jYm, a === 'j-prev' ? -1 : 1); markVisit('jornada'); sfx('tap'); render(); }
+  else if (a === 'world-claim') { if (addEvent('mundo', 100, { id: `world:${t.dataset.ym}`, coins: 50 })) { lastPt = { x: innerWidth / 2, y: innerHeight / 2 }; confetti(200, ['#f5b82e', '#ffe38f', '#12a571', '#4da8c3']); sfx('win'); world?.cheer(); toast('Mundo conquistado!'); save(); render(); } }
   else if (a === 'enter-demo') setMode('demo');
   else if (a === 'exit-demo') setMode('real');
 });
-document.addEventListener('change', (e) => { const t = e.target; if (t.dataset?.act === 'dream-photo') dreamPhoto(t.dataset.id, t.files[0]); });
+document.addEventListener('change', (e) => { const t = e.target; if (t.dataset?.act === 'dream-photo') dreamPhoto(t.dataset.id, t.files[0]); else if (t.dataset?.act === 'sound-toggle') setSound(t.checked); });
+function markVisit(k) { if (addEvent('visita', 0, { id: `visit:${k}:${today()}`, silent: true })) { save(); return true; } return false; }
+function goTo(where) {
+  if (where === 'dreams-go') { location.hash = '#sonhos'; return; }
+  const id = { journey: 'journey', daily: 'daily', chest: 'chest' }[where] || where;
+  const go = () => { const el = document.getElementById(id); if (!el) return; el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); };
+  if (id === 'journey' && markVisit('jornada')) render();
+  if (tab !== 'qg') { location.hash = '#qg'; setTimeout(go, 350); } else go();
+}
+$('#coinBtn').addEventListener('click', () => shopSheet());
+$('#soundBtn').addEventListener('click', () => setSound(!soundOn));
+paintSoundBtn();
 document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches?.('[role="button"][data-act]')) e.target.click(); });
 $('#fab').addEventListener('click', () => expenseSheet());
 
@@ -811,6 +1099,8 @@ function settingsSheet() {
     <div class="stat-grid" style="margin:0 0 14px"><div class="stat"><span>XP total</span><b>${xp}</b></div><div class="stat"><span>Maior sequência</span><b>${st.best} dias</b></div></div>
     <div class="two"><label class="field"><span>Seu nome</span><input class="in" id="sApelido" value="${esc(s.apelido)}" maxlength="24"></label><label class="field"><span>Nome do app</span><input class="in" id="sNome" value="${esc(s.nome)}" maxlength="24"></label></div>
     <div class="field"><span>Cor do seu jogo</span><div class="swatches" id="sAcc">${ACCENTS.map((c) => `<button type="button" class="sw ${c === s.accent ? 'on' : ''}" style="background:${c}" data-c="${c}" aria-label="Cor"></button>`).join('')}</div></div>
+    <label class="toggle"><input type="checkbox" data-act="sound-toggle" ${soundOn ? 'checked' : ''}> Sons do jogo (moeda, golpe, level up)</label>
+    <p class="small muted" style="margin:-4px 0 0">Temas, roupas do herói e decorações ficam na <button class="link-btn" data-act="shop">Loja</button>.</p>
     <h3 style="font-size:17px;margin-top:20px">Segurança</h3>
     <p class="small muted" style="margin:-6px 0 10px">Um PIN pra abrir o app neste aparelho. Funciona sem internet.</p>
     <div class="two"><label class="field"><span>${localStorage.getItem(LS_PIN) ? 'Trocar PIN' : 'Criar PIN'} (4 a 8 números)</span><input class="in" id="sPin" inputmode="numeric" maxlength="8" type="password" autocomplete="new-password"></label><div class="field"><span>&nbsp;</span><div style="display:flex;gap:8px"><button class="btn sm primary" id="sPinSave">Salvar PIN</button>${localStorage.getItem(LS_PIN) ? '<button class="btn sm ghost" id="sPinDel">Remover</button>' : ''}</div></div></div>
@@ -947,6 +1237,8 @@ let world = null;
 function route() {
   const h = location.hash.replace('#', '');
   tab = views[h] ? h : 'qg';
+  if (tab !== 'qg') markVisit(tab);
+  if (!firstRender) sfx('tap');
   if (world) world.focus(tab);
   render();
 }
