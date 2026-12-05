@@ -10,7 +10,7 @@ const LS_PIN = 'grana.pin';
 const LS_SEEN = 'grana.seenBadges';
 const DATA_PATH = 'gastos.json';
 const DEFAULT_OWNER = 'otavio17', DEFAULT_REPO = 'meus-gastos-dados';
-const LISTS = ['expenses', 'categories', 'bills', 'cards', 'debts', 'dreams', 'incomes', 'pays', 'events'];
+const LISTS = ['expenses', 'categories', 'bills', 'cards', 'debts', 'dreams', 'incomes', 'pays', 'events', 'investments'];
 const ACCENTS = ['#3b5bfd', '#7c5cff', '#12a571', '#f97316', '#e5487a', '#151826'];
 
 // ---------------- utils ----------------
@@ -219,7 +219,7 @@ function monthSummary(ym) {
   const outAg = ag.filter((i) => i.out).reduce((a, i) => a + i.valor, 0);
   const cash = live('expenses').filter((e) => ymOf(e.data) === ym && !isCard(e.pag) && !e.reemb).reduce((a, e) => a + e.valor, 0);
   const debtsExtra = live('pays').filter((p) => p.kind === 'debt' && p.date && ymOf(p.date) === ym && !p.id.startsWith('debt:')).reduce((a, p) => a + p.valor, 0);
-  const dreams = live('pays').filter((p) => p.kind === 'dream' && p.date && ymOf(p.date) === ym).reduce((a, p) => a + p.valor, 0);
+  const dreams = live('pays').filter((p) => (p.kind === 'dream' || p.kind === 'inv') && p.date && ymOf(p.date) === ym).reduce((a, p) => a + p.valor, 0);
   const out = outAg + cash + debtsExtra;
   return { inc, outAg, cash, debtsExtra, dreams, out, sobra: inc - out - dreams, ag };
 }
@@ -551,6 +551,248 @@ function openChest() {
   }, 450);
 }
 
+
+// ---------------- v4: conta Google (Firebase), tutorial, mentor e investimentos ----------------
+// Config pública do Firebase (é feita pra ficar no site). Quem protege os dados são as regras do Firestore:
+// cada pessoa só lê/escreve users/{seu uid}, e só e-mails liberados no console.
+const FIREBASE_CONFIG = {
+  apiKey: 'AIzaSyBlGKzQZ8uJHCLdoDkj9S4vPvgoGNt718k',
+  authDomain: 'minha-grana-5c38d.firebaseapp.com',
+  projectId: 'minha-grana-5c38d',
+  storageBucket: 'minha-grana-5c38d.firebasestorage.app',
+  messagingSenderId: '304010725255',
+  appId: '1:304010725255:web:98760e7d051eeee6bfb522',
+};
+const LS_SKIP = 'grana.login.skip', LS_WAS = 'grana.fb.was', LS_TUT = 'grana.tutorial.v1';
+let FB = null, fbUser = null, fbUnsub = null, fbBusy = false, fbAgain = false, fbT = null, fbReady = false;
+const GOOGLE_G = '<svg viewBox="0 0 48 48" width="22" height="22" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>';
+
+function showLogin(msg) {
+  const el = $('#login'); if (!el) return;
+  el.hidden = false; document.body.classList.add('locked-login');
+  $('#loginHero').innerHTML = heroPortrait(Math.max(2, levelInfo(totalXP()).n), skinColor());
+  $('#gLogin').innerHTML = `${GOOGLE_G}<span>${fbReady ? 'Entrar com Google' : 'Carregando…'}</span>`;
+  $('#gLogin').disabled = !fbReady;
+  $('#loginMsg').textContent = msg || '';
+}
+function hideLogin() { const el = $('#login'); if (el) el.hidden = true; document.body.classList.remove('locked-login'); }
+async function doLogin() {
+  if (!FB) { $('#loginMsg').textContent = 'Sem conexão com o Google agora. Tente de novo ou jogue sem conta.'; return; }
+  $('#gLogin').disabled = true; $('#loginMsg').textContent = 'Abrindo o Google…';
+  try { await FB.login(); }
+  catch (e) {
+    console.warn(e);
+    const c = e.code || '';
+    $('#loginMsg').textContent = c.includes('popup-closed') || c.includes('cancelled') ? 'Login cancelado. Tenta de novo quando quiser.' : c.includes('unauthorized-domain') ? 'Este endereço ainda não está liberado no Firebase.' : 'Não deu pra entrar agora (' + (c || 'erro') + ').';
+  }
+  $('#gLogin').disabled = false;
+}
+async function initFB() {
+  try {
+    FB = await import('./fb.js');
+    await FB.initFirebase(FIREBASE_CONFIG);
+    fbReady = true;
+    if (!$('#login').hidden) showLogin($('#loginMsg').textContent);
+    FB.onUser((u) => {
+      fbUser = u;
+      if (fbUnsub) { fbUnsub(); fbUnsub = null; }
+      if (u) {
+        localStorage.setItem(LS_WAS, '1'); localStorage.setItem(LS_SKIP, '1');
+        hideLogin();
+        if (mode === 'demo') { mode = 'real'; localStorage.setItem(LS_MODE, 'real'); data = loadData(); route(); }
+        if (!data.settings.apelido && u.displayName) { data.settings.apelido = u.displayName.split(' ')[0]; data.settings.updatedAt = now(); save({ silent: true }); render(); }
+        fbSync().then(() => maybeTutorial());
+        fbUnsub = FB.watch(u.uid, onRemote, (e) => { console.warn('watch', e); if (String(e.code).includes('permission')) { setDot('err'); toast('Esse e-mail não tem acesso. Fale comigo pra liberar.'); } });
+      } else {
+        localStorage.removeItem(LS_WAS);
+        if (!localStorage.getItem(LS_SKIP)) showLogin();
+      }
+      if ($('#sheetBg') && !$('#sheetBg').hidden && $('#acctBox')) $('#acctBox').innerHTML = acctHtml();
+    });
+  } catch (e) {
+    console.warn('firebase indisponível', e);
+    if (!$('#login').hidden) showLogin('Sem internet pro login agora. Você pode jogar sem conta e entrar depois.');
+  }
+}
+function onRemote(d) {
+  if (!d || !d.json || mode !== 'real') return;
+  try {
+    const m = merge(data, normalize(JSON.parse(d.json)));
+    if (canon(m) !== canon(data)) { data = m; save({ silent: true }); render(); }
+  } catch (e) { console.warn(e); }
+}
+async function fbSync() {
+  if (!FB || !fbUser || mode !== 'real') return;
+  if (fbBusy) { fbAgain = true; return; }
+  fbBusy = true; setDot('busy');
+  try {
+    const r = await FB.pull(fbUser.uid);
+    const remote = r && r.json ? normalize(JSON.parse(r.json)) : null;
+    if (remote) { const m = merge(data, remote); if (canon(m) !== canon(data)) { data = m; save({ silent: true }); render(); } }
+    if (!remote || canon(remote) !== canon(data)) {
+      const js = JSON.stringify(data);
+      if (js.length > 950000) toast('Seus dados passaram do limite da nuvem (fotos grandes). Troque alguma foto de sonho.');
+      else await FB.push(fbUser.uid, js);
+    }
+    setDot('ok');
+  } catch (e) {
+    console.warn('fbSync', e); setDot('err');
+    if (String(e.code || e.message).includes('permission')) toast('Esse e-mail não tem acesso aos dados.');
+  }
+  fbBusy = false;
+  if (fbAgain) { fbAgain = false; fbSync(); }
+}
+const acctHtml = () => fbUser
+  ? `<div class="acct"><div class="acct-av">${fbUser.photoURL ? `<img src="${esc(fbUser.photoURL)}" alt="" referrerpolicy="no-referrer">` : esc((fbUser.displayName || '?')[0])}</div><div><b>${esc(fbUser.displayName || 'Conectado')}</b><div class="small muted">${esc(fbUser.email || '')} · dados salvos na sua conta</div></div><button class="btn sm ghost" data-act="logout">Sair</button></div>`
+  : `<div class="acct"><div><b>Sem conta conectada</b><div class="small muted">Os dados estão só neste aparelho.</div></div><button class="btn sm white g-btn" data-act="login">${GOOGLE_G} Entrar com Google</button></div>`;
+
+// tutorial
+const TUT = [
+  { t: 'Bem-vindo ao jogo da sua grana', ico: '🎮', b: 'Aqui sua vida financeira vira um jogo. Cada coisa boa que você faz com o dinheiro dá <b>XP</b> e <b>moedas</b>. Bora entender em 1 minuto?' },
+  { t: 'XP e nível', ico: '⭐', b: 'XP é a sua experiência. Você ganha fazendo coisas boas:<ul><li>Pagar conta em dia: <b>+30 XP</b> (fatura de cartão +40)</li><li>Lançar um gasto: <b>+5 XP</b></li><li>Guardar pro sonho: <b>+15</b> · investir: <b>+20</b></li><li>Golpe num chefão: <b>+20 a +100</b> · derrotar: <b>+200</b></li><li>Missão do dia: <b>+15</b> · desafio da semana: <b>+50 a +100</b></li></ul>Barra cheia = sobe de nível e o herói ganha equipamento novo (boné, capa, espada, coroa, asas).' },
+  { t: 'Moedas', ico: '🪙', b: 'A cada <b>5 XP você ganha 1 moeda</b>. Tem bônus também: baú da semana (40 a 90), castelo do mês (+50) e chefão derrotado (+50).<br><br>Moeda é só do jogo, não é dinheiro de verdade. Você gasta na <b>Loja</b> com temas, roupas do herói e enfeites da ilha.' },
+  { t: 'Corações (vidas)', ico: '❤️', b: 'Você tem <b>5 corações</b> no topo. Cada conta atrasada tira 1. Pagou, o coração volta na hora.<br><br>Meta: ficar sempre com os 5 cheios.' },
+  { t: 'Chefões', ico: '👾', b: 'Cada dívida é um <b>chefão</b>. A vida dele é o valor que falta pagar. Cada pagamento é um golpe com animação.<br><br>A ordem já vem pronta: primeiro o que está no Serasa ou é urgente, depois pessoas, depois juros altos, e por último empréstimos (vale pedir acordo).' },
+  { t: 'Ofensiva 🔥', ico: '🔥', b: 'O foguinho no topo conta quantos <b>dias seguidos</b> você fez alguma coisa no app. Igual Duolingo: um dia sem nada e a chama volta pro zero.<br><br>Dica: as 3 missões de 1 minuto do dia já mantêm a ofensiva.' },
+  { t: 'Jornada, missões e baú', ico: '🗺️', b: '<b>Jornada:</b> cada conta do mês é uma fase. Pague todas e abra o castelo.<br><b>Missões de hoje:</b> 3 tarefas de 1 minuto.<br><b>Baú da semana:</b> abre com 2 desafios resgatados ou 3 dias com as missões completas.<br><br>E o <b>Mentor</b> no QG te diz o próximo passo. Bom jogo!' },
+];
+let tutI = 0;
+function tutorialSheet(i = 0) {
+  tutI = Math.max(0, Math.min(TUT.length - 1, i)); const s = TUT[tutI];
+  openSheet(`<div class="tut"><div class="tut-ico">${s.ico}</div><h3>${s.t}</h3><div class="tut-b">${s.b}</div>
+    <div class="tut-dots">${TUT.map((_, k) => `<i class="${k === tutI ? 'on' : ''}"></i>`).join('')}</div>
+    <div class="sheet-actions">${tutI > 0 ? '<button class="btn ghost left" data-act="tut-prev">Voltar</button>' : '<button class="btn ghost left" data-close>Pular</button>'}${tutI < TUT.length - 1 ? '<button class="btn primary" data-act="tut-next">Próximo</button>' : '<button class="btn gold" data-act="tut-done">Bora jogar!</button>'}</div></div>`);
+}
+function maybeTutorial() { if (!localStorage.getItem(LS_TUT) && $('#sheetBg').hidden && $('#login').hidden) { localStorage.setItem(LS_TUT, '1'); setTimeout(() => tutorialSheet(0), 600); } }
+
+// investimentos
+const INV_TIPOS = { reserva: 'Reserva de emergência', tesouro: 'Tesouro Direto', cdb: 'CDB / conta que rende', acoes: 'Ações', fii: 'Fundos imobiliários', cripto: 'Cripto', outro: 'Outro' };
+const INV_CORES = { reserva: '#12a571', tesouro: '#3b82f6', cdb: '#4da8c3', acoes: '#7c5cff', fii: '#f97316', cripto: '#f5b82e', outro: '#94a3b8' };
+const invAportado = (id) => (byId('investments', id)?.base || 0) + live('pays').filter((p) => p.kind === 'inv' && p.ref === id).reduce((a, p) => a + p.valor, 0);
+const invSaldo = (i) => (i.saldo ?? invAportado(i.id));
+const invTotal = () => live('investments').reduce((a, i) => a + invSaldo(i), 0);
+function reservaTotal() { return live('investments').filter((i) => i.tipo === 'reserva').reduce((a, i) => a + invSaldo(i), 0) + live('dreams').filter((d) => /reserva|emerg/i.test(d.nome)).reduce((a, d) => a + dreamSaved(d.id), 0); }
+function investForm(i) {
+  i = i || { id: uid(), tipo: 'reserva', createdAt: now() };
+  formSheet({ title: i.nome ? 'Editar investimento' : 'Novo investimento', obj: i, fields: [
+    { k: 'nome', label: 'Nome (ex.: Reserva no Nubank, Tesouro Selic)', type: 'text' },
+    { k: 'tipo', label: 'Tipo', type: 'select', options: Object.entries(INV_TIPOS) },
+    { k: 'onde', label: 'Onde está (banco ou corretora)', type: 'text' },
+    { k: 'saldo', label: 'Quanto tem lá hoje', type: 'money' },
+    { k: 'meta', label: 'Meta (opcional)', type: 'money' },
+  ], onSave: (v) => { if (!v.nome) { toast('Dá um nome'); return false; } const novo = !byId('investments', i.id); upsert('investments', { ...i, ...v, saldo: v.saldo || 0, saldoEm: today(), ...(novo ? { base: v.saldo || 0 } : {}) }); if (novo) addEvent('investiu', 30, { id: 'xp:inv:new:' + i.id }); },
+    onDelete: byId('investments', i.id) ? () => remove('investments', i.id) : null });
+}
+function aporte(id) {
+  const i = byId('investments', id); if (!i) return;
+  amountSheet({ title: `Investir em ${esc(i.nome)}`, sub: 'Quanto você colocou agora?', btn: 'Investir +20 XP', cls: 'green', onOk: (v) => {
+    const pid = 'aporte:' + uid();
+    upsert('pays', { id: pid, kind: 'inv', ref: id, date: today(), valor: v });
+    i.saldo = invSaldo(i) + v; i.saldoEm = today(); i.updatedAt = now();
+    addEvent('investiu', 20, { id: 'xp:' + pid }); confetti(90, ['#12a571', '#4da8c3', '#f5b82e']); world?.cheer();
+    save(); render(); toast(`${money(v)} investido. Seu dinheiro trabalhando pra você!`);
+  } });
+}
+function atualizarSaldo(id) {
+  const i = byId('investments', id); if (!i) return;
+  amountSheet({ title: `Saldo de ${esc(i.nome)}`, sub: 'Olhe no app do banco e digite quanto tem hoje. A diferença pro que você colocou é o rendimento.', btn: 'Atualizar', preset: invSaldo(i), onOk: (v) => { i.saldo = v; i.saldoEm = today(); i.updatedAt = now(); addEvent('conferiu', 5, { id: `xp:saldo:${id}:${today()}` }); save(); render(); } });
+}
+function investHtml() {
+  const is = live('investments'), tot = invTotal();
+  const ap = is.reduce((a, i) => a + invAportado(i.id), 0);
+  return `<section class="card span-12 tilt" id="invest"><h2>Investimentos <button class="btn sm green" data-act="new-inv">+ Investimento</button></h2>
+    ${is.length ? `<div class="stat-grid" style="grid-template-columns:repeat(3,minmax(0,1fr));margin:0 0 14px"><div class="stat"><span>Total hoje</span><b>${moneyShort(tot)}</b></div><div class="stat"><span>Reserva</span><b>${moneyShort(reservaTotal())}</b></div><div class="stat"><span>Você colocou</span><b>${moneyShort(ap)}</b></div></div>
+    <div class="list">${is.map((i) => { const s = invSaldo(i), a = invAportado(i.id), rend = i.saldo != null && a && Math.abs(s - a) >= 0.01 ? s - a : null, cor = INV_CORES[i.tipo] || '#94a3b8';
+      return `<div class="row" style="grid-template-columns:46px minmax(0,1fr) auto"><div class="cat-ico" style="background:${cor}29;color:${cor};font:800 13px var(--disp)">${esc((INV_TIPOS[i.tipo] || 'Inv').slice(0, 2).toUpperCase())}</div>
+        <div class="click" data-act="edit-inv" data-id="${esc(i.id)}"><div class="r-name">${esc(i.nome)}</div><div class="r-meta">${esc(INV_TIPOS[i.tipo] || '')}${i.onde ? ' · ' + esc(i.onde) : ''}${rend != null ? ` · <span class="${rend >= 0 ? 'pos' : 'neg'}">${rend >= 0 ? '+' : ''}${money(rend)} rendimento</span>` : ''}</div>${i.meta ? `<div class="bar" style="height:6px;margin-top:6px"><i style="width:${Math.min(100, s / i.meta * 100)}%;background:${cor}"></i></div>` : ''}</div>
+        <div class="r-right"><span class="r-val">${money(s)}</span><span style="display:flex;gap:6px"><button class="btn sm ghost" data-act="inv-saldo" data-id="${esc(i.id)}">Saldo</button><button class="btn sm green" data-act="aporte" data-id="${esc(i.id)}">+ Investir</button></span></div></div>`; }).join('')}</div>`
+      : `<div class="empty"><b>Nenhum investimento ainda</b>Comece pela reserva de emergência, mesmo com pouco. Cadastre onde ela está (ex.: conta que rende no Nubank) e registre cada vez que colocar dinheiro.</div>`}
+  </section>`;
+}
+
+// mentor
+const MENTOR_TIPS = [
+  ['Antes de comprar, pergunte: isso coloca dinheiro no meu bolso ou tira? Quem enriquece junta coisas que pagam ele.', 'ideia de Pai Rico, Pai Pobre'],
+  ['O que importa não é só quanto você ganha, é quanto fica com você no fim do mês.', 'ideia de Pai Rico, Pai Pobre'],
+  ['Sua maior máquina de dinheiro é você. Aprender algo novo que aumenta sua renda também é investimento.', 'ideia de Pai Rico, Pai Pobre'],
+  ['Pague você primeiro: quando o salário cair, separe uma parte pra você antes de pagar o resto.', 'ideia de O Homem Mais Rico da Babilônia'],
+  ['Comece guardando 10% de tudo que entra. Se 10% está pesado, comece com 1%. O hábito vale mais que o valor.', 'ideia de O Homem Mais Rico da Babilônia'],
+  ['Pequenas ações repetidas todo dia ganham de grandes promessas. Lançar 1 gasto por dia já muda o jogo.', 'ideia de Hábitos Atômicos'],
+  ['Deixe o hábito ruim difícil: tire o cartão salvo do app de delivery. Deixe o bom fácil: transferência automática pro sonho.', 'ideia de Hábitos Atômicos'],
+  ['Riqueza é o dinheiro que você não gastou e ninguém vê. Carro novo é visível, reserva no banco não é.', 'ideia de A Psicologia Financeira'],
+  ['Ter uma reserva te dá liberdade de dizer não: pra um emprego ruim, pra um juros abusivo, pra uma pressão.', 'ideia de A Psicologia Financeira'],
+  ['Gaste sem culpa com o que te faz feliz de verdade e corte sem dó o que não faz diferença.', 'ideia de Seu Dinheiro ou Sua Vida'],
+  ['Automatize: programe o dinheiro do sonho e do investimento pra sair no dia que o salário entra.', 'ideia de Eu Te Ensino a Ficar Rico'],
+  ['Juros compostos trabalham dos dois lados: a seu favor nos investimentos, contra você no cartão e no cheque especial.', 'conceito clássico de finanças'],
+  ['Quitar cheque especial e cartão atrasado é o investimento que mais rende: você para de perder juros altíssimos.', 'conceito clássico de finanças'],
+  ['Antes de investir em coisa arriscada, monte uma reserva de emergência de 3 a 6 meses das suas contas.', 'conceito clássico de finanças'],
+  ['Compra por impulso? Espere 24 horas. Se depois de um dia ainda fizer sentido, aí sim.', 'dica de comportamento'],
+  ['Você já vende sites. Que tal um pacote fixo mensal (manutenção, posts, ajustes)? Renda recorrente é ouro.', 'próximo passo pra mais renda'],
+  ['Pra ganhar mais com sites: peça indicação pra cada cliente feliz e mostre o portfólio. Um cliente traz outro.', 'próximo passo pra mais renda'],
+  ['Invista no que você entende. Pra começar, Tesouro Selic ou CDB com liquidez diária já ganham da poupança.', 'conceito clássico de finanças'],
+  ['Quem sabe pra onde vai cada real manda no dinheiro. Quem não sabe é mandado por ele.', 'dica de organização'],
+  ['Não compare sua vida com a de ninguém. Seu jogo é contra o você de ontem.', 'dica de mentalidade'],
+];
+const LADDER = [
+  { k: 'azul', nome: 'Fechar o mês no azul', dica: 'Corte 1 gasto que não faz falta e busque 1 renda extra (um site a mais já resolve muita coisa).' },
+  { k: 'nome', nome: 'Limpar o nome', dica: 'Ataque primeiro as dívidas do Serasa. Muitas lojas fazem acordo com desconto grande.' },
+  { k: 'juros', nome: 'Matar dívidas de juros e com pessoas', dica: 'Cheque especial, limite estourado e quem te emprestou. Juros alto é o pior inimigo.' },
+  { k: 'reserva', nome: 'Montar a reserva de emergência', dica: 'Meta: 3 meses das suas contas. Deixe num lugar que rende e dá pra sacar no mesmo dia.' },
+  { k: 'investir', nome: 'Investir todo mês', dica: 'Coloque um valor fixo todo mês, mesmo pequeno. Constância vence valor.' },
+  { k: 'crescer', nome: 'Fazer o dinheiro crescer', dica: 'Aumente a renda (pacotes de sites, clientes fixos) e aumente os aportes junto.' },
+];
+function ladderStep() {
+  const ym = ymOf(today()), sm = monthSummary(ym);
+  const ds = live('debts').map((d) => ({ ...d, left: d.total - debtPaid(d.id) })).filter((d) => d.left > 0);
+  const contasMes = sm.outAg || 0;
+  const done = {
+    azul: sm.inc > 0 && sm.sobra >= 0,
+    nome: !ds.some((d) => d.serasa),
+    juros: !ds.some((d) => ['juros', 'pessoa'].includes(d.tipo) || d.urgente),
+    reserva: contasMes > 0 ? reservaTotal() >= contasMes * 3 : reservaTotal() > 0,
+    investir: live('pays').some((p) => p.kind === 'inv' && p.date && ymOf(p.date) === ym),
+    crescer: false,
+  };
+  let cur = LADDER.findIndex((s) => !done[s.k]); if (cur < 0) cur = LADDER.length - 1;
+  return { cur, done, sm, contasMes };
+}
+function savedVsLast() {
+  const t = new Date(), d = t.getDate(), ym = ymOf(today()), pym = ymAdd(ym, -1);
+  const spent = (m) => live('expenses').filter((e) => !e.reemb && ymOf(e.data) === m && parseD(e.data).getDate() <= d).reduce((a, e) => a + e.valor, 0);
+  const a = spent(ym), b = spent(pym);
+  return b > 0 && live('expenses').some((e) => ymOf(e.data) === pym) ? { a, b, pct: Math.round((1 - a / b) * 100) } : null;
+}
+function mentorMsgs() {
+  const st = streakInfo(), today_ = today(), didToday = eventDays().includes(today_), late = lateCount();
+  const out = [];
+  if (st.cur >= 2 && didToday) out.push({ ico: '🔥', t: `${st.cur} dias seguidos!`, s: st.cur >= 7 ? 'Uma semana inteira de foco. Isso é raro, se orgulha disso.' : 'Tá criando o hábito. Amanhã volta pra não apagar a chama.' });
+  else if (st.cur >= 1 && !didToday) out.push({ ico: '⚠️', t: `Sua ofensiva de ${st.cur} dia${st.cur > 1 ? 's' : ''} está em risco`, s: 'Faz 1 missão de 1 minuto hoje e a chama continua acesa.' });
+  else if (!didToday) out.push({ ico: '👋', t: 'Bora começar a ofensiva de hoje?', s: 'Qualquer missão de 1 minuto acende o foguinho.' });
+  const sv = savedVsLast();
+  if (sv && sv.pct >= 5) out.push({ ico: '👏', t: `Você gastou ${sv.pct}% menos que no mês passado`, s: `Até hoje: ${money(sv.a)} contra ${money(sv.b)} no mesmo ponto do mês passado. Parabéns, isso é dinheiro que ficou com você!` });
+  else if (sv && sv.pct <= -15) out.push({ ico: '🧭', t: 'Os gastos estão acima do mês passado', s: `${money(sv.a)} até hoje contra ${money(sv.b)}. Sem culpa: olha as categorias no QG e escolhe 1 pra segurar esta semana.` });
+  const dels = live('expenses').filter((e) => e.cat === 'delivery' && e.data >= weekStart()).length;
+  if (dels === 0 && new Date().getDay() >= 3) out.push({ ico: '🥗', t: 'Zero delivery na semana até agora!', s: 'Isso é economia de verdade. Continua assim.' });
+  if (late > 0) out.push({ ico: '💪', t: `${late} conta${late > 1 ? 's' : ''} atrasada${late > 1 ? 's' : ''}`, s: 'Respira. Paga a menor primeiro: vitória rápida dá gás pra próxima.' });
+  const dead = live('debts').filter((d) => d.total > 0 && debtPaid(d.id) >= d.total).length;
+  if (dead) out.push({ ico: '🏆', t: `${dead} chefão${dead > 1 ? 'es' : ''} derrotado${dead > 1 ? 's' : ''}`, s: 'Cada dívida quitada é dinheiro que volta pro seu bolso todo mês.' });
+  if (!out.length) out.push({ ico: '✨', t: 'Você está indo bem', s: 'Continua lançando e pagando em dia. O jogo é longo, e você já está jogando.' });
+  return out;
+}
+function mentorCard() {
+  const ms = mentorMsgs(), main = ms[0], tip = MENTOR_TIPS[hashStr(today()) % MENTOR_TIPS.length], L = ladderStep(), step = LADDER[L.cur];
+  return `<section class="card span-12 mentor" id="mentor"><div class="mentor-grid">
+    <div class="mentor-av"><span>🦉</span></div>
+    <div class="mentor-main"><div class="small muted">Mentor da Grana</div><div class="mentor-t">${main.ico} ${esc(main.t)}</div><p>${esc(main.s)}</p>
+      ${ms.length > 1 ? `<div class="mentor-more">${ms.slice(1, 3).map((m) => `<span>${m.ico} ${esc(m.t)}</span>`).join('')}</div>` : ''}
+      <div class="mentor-tip"><b>Dica do dia:</b> ${esc(tip[0])} <span class="muted">(${esc(tip[1])})</span></div></div>
+    <div class="mentor-steps"><div class="small muted" style="margin-bottom:6px">Sua escada financeira · degrau ${L.cur + 1} de ${LADDER.length}</div>
+      <div class="ladder">${LADDER.map((s, i) => `<div class="lstep ${L.done[s.k] ? 'ok' : i === L.cur ? 'now' : ''}"><i>${L.done[s.k] ? '✓' : i + 1}</i><span>${esc(s.nome)}</span></div>`).join('')}</div>
+      <div class="mentor-next"><b>Próximo passo:</b> ${esc(step.dica)}</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button class="btn sm ghost" data-act="tutorial">Como funciona o jogo?</button>${['reserva', 'investir', 'crescer'].includes(step.k) ? '<a class="btn sm green" href="#sonhos">Investimentos</a>' : ''}</div></div>
+  </div></section>`;
+}
+
 // ---------------- efeitos ----------------
 let toastT;
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2600); }
@@ -662,6 +904,7 @@ function renderQG() {
   const recent = live('expenses').sort((a, b) => b.data.localeCompare(a.data) || (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 6);
   return `<div class="view">
     ${onboarding}
+    ${mentorCard()}
     <section class="span-7">${mission}</section>
     ${dailyCard()}
     ${journeyHtml()}
@@ -673,7 +916,7 @@ function renderQG() {
         <div class="stat"><span>Entra</span><b class="pos">${moneyShort(sm.inc)}</b></div>
         <div class="stat"><span>Contas e faturas</span><b>${moneyShort(sm.outAg)}</b></div>
         <div class="stat"><span>Gastos à vista</span><b>${moneyShort(sm.cash + sm.debtsExtra)}</b></div>
-        <div class="stat"><span>Pros sonhos</span><b>${moneyShort(sm.dreams)}</b></div>
+        <div class="stat"><span>Sonhos e investimentos</span><b>${moneyShort(sm.dreams)}</b></div>
       </div></section>
     <section class="card span-7 tilt"><h2>Desafios da semana <span class="muted">renova toda segunda</span></h2>${chHtml}</section>
     ${chestCard()}
@@ -804,7 +1047,7 @@ function renderChefoes() {
 function renderSonhos() {
   const ds = live('dreams');
   return `<div class="view">
-    ${sectionHead('Sonhos', 'Coloque a foto do lugar ou da coisa. Cada real guardado enche o anel.', `<button class="btn gold" data-act="new-dream">+ Sonho</button>`)}
+    ${sectionHead('Sonhos e investimentos', 'Coloque a foto do sonho e acompanhe cada investimento. Cada real guardado enche o anel.', `<button class="btn gold" data-act="new-dream">+ Sonho</button>`)}
     ${ds.length ? ds.map((d) => { const s = dreamSaved(d.id), p = Math.min(100, Math.round(s / d.meta * 100)); let perMonth = ''; if (d.prazo && s < d.meta) { const pz = parseD(d.prazo + '-01'), n = Math.max(1, (pz.getFullYear() - new Date().getFullYear()) * 12 + pz.getMonth() - new Date().getMonth()); perMonth = `<div class="small muted">Guardando ${money(Math.ceil((d.meta - s) / n))} por mês você chega lá.</div>`; } return `<section class="card dream span-4 tilt">
       <div class="dream-img">${d.foto ? `<img src="${esc(d.foto)}" alt="">` : `<div class="ph">Toque em "Foto" e coloque a imagem do seu sonho</div>`}
         <div class="ring" style="--p:${p}%"><b>${p}%</b></div>
@@ -815,6 +1058,7 @@ function renderSonhos() {
         ${perMonth}
         <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm gold" data-act="deposit" data-id="${esc(d.id)}">Guardar</button><button class="btn sm ghost" data-act="deposit" data-id="${esc(d.id)}" data-v="5000">+ R$ 50</button></div></div></section>`; }).join('')
       : `<section class="card span-12"><div class="empty"><b>Qual é o seu sonho?</b>Uma viagem, um lugar que você quer frequentar, uma compra, uma reserva de emergência. Coloca foto e valor.</div></section>`}
+    ${investHtml()}
   </div>`;
 }
 function renderEntradas() {
@@ -1066,6 +1310,14 @@ document.addEventListener('click', (e) => {
   else if (a === 'chest' || a === 'daily' || a === 'goto' || a === 'journey') goTo(a === 'goto' ? t.dataset.to : a);
   else if (a === 'j-prev' || a === 'j-next') { jYm = ymAdd(jYm, a === 'j-prev' ? -1 : 1); markVisit('jornada'); sfx('tap'); render(); }
   else if (a === 'world-claim') { if (addEvent('mundo', 100, { id: `world:${t.dataset.ym}`, coins: 50 })) { lastPt = { x: innerWidth / 2, y: innerHeight / 2 }; confetti(200, ['#f5b82e', '#ffe38f', '#12a571', '#4da8c3']); sfx('win'); world?.cheer(); toast('Mundo conquistado!'); save(); render(); } }
+  else if (a === 'login') { closeSheet(); if (fbReady) doLogin(); else showLogin(); }
+  else if (a === 'logout') { if (FB) FB.logout().then(() => { toast('Você saiu. Os dados continuam neste aparelho.'); closeSheet(); }); }
+  else if (a === 'tutorial') tutorialSheet(0);
+  else if (a === 'tut-prev') tutorialSheet(tutI - 1);
+  else if (a === 'tut-next') { sfx('tap'); tutorialSheet(tutI + 1); }
+  else if (a === 'tut-done') { localStorage.setItem(LS_TUT, '1'); closeSheet(); sfx('level'); world?.cheer(); }
+  else if (a === 'new-inv') investForm(); else if (a === 'edit-inv') investForm(byId('investments', id));
+  else if (a === 'aporte') aporte(id); else if (a === 'inv-saldo') atualizarSaldo(id);
   else if (a === 'enter-demo') setMode('demo');
   else if (a === 'exit-demo') setMode('real');
 });
@@ -1096,6 +1348,8 @@ $('#meBtn').addEventListener('click', settingsSheet);
 function settingsSheet() {
   const s = data.settings, st = streakInfo(), xp = totalXP();
   openSheet(`<h3>Perfil e ajustes</h3>
+    <div id="acctBox">${acctHtml()}</div>
+    <button class="btn sm ghost" data-act="tutorial" style="margin:0 0 14px">Como funciona o jogo?</button>
     <div class="stat-grid" style="margin:0 0 14px"><div class="stat"><span>XP total</span><b>${xp}</b></div><div class="stat"><span>Maior sequência</span><b>${st.best} dias</b></div></div>
     <div class="two"><label class="field"><span>Seu nome</span><input class="in" id="sApelido" value="${esc(s.apelido)}" maxlength="24"></label><label class="field"><span>Nome do app</span><input class="in" id="sNome" value="${esc(s.nome)}" maxlength="24"></label></div>
     <div class="field"><span>Cor do seu jogo</span><div class="swatches" id="sAcc">${ACCENTS.map((c) => `<button type="button" class="sw ${c === s.accent ? 'on' : ''}" style="background:${c}" data-c="${c}" aria-label="Cor"></button>`).join('')}</div></div>
@@ -1161,7 +1415,7 @@ async function gh(method, body, raw) {
 async function ghErr(res) { let m = ''; try { m = (await res.json()).message || ''; } catch {} return new Error(res.status === 401 ? 'Token inválido ou vencido.' : res.status === 403 ? 'Token sem permissão de escrita.' : res.status === 404 ? 'Repositório não encontrado (ou token sem acesso).' : `GitHub ${res.status} ${m}`); }
 function setDot(s) { $('#syncDot').className = 'sync-dot ' + (s || ''); }
 let syncing = false, pending = false, syncT;
-function scheduleSync() { if (!sync.token || mode !== 'real') return; clearTimeout(syncT); syncT = setTimeout(doSync, 1500); }
+function scheduleSync() { if (mode !== 'real') return; if (fbUser) { clearTimeout(fbT); fbT = setTimeout(fbSync, 1200); } if (!sync.token) return; clearTimeout(syncT); syncT = setTimeout(doSync, 1500); }
 async function doSync(manual) {
   if (mode !== 'real') { if (manual) toast('No modo exemplo não sincroniza'); return; }
   if (!sync.token) { if (manual) settingsSheet(); return; }
@@ -1208,8 +1462,8 @@ async function connectGitHub(r) {
     st.textContent = `Conectado a ${owner}/${repo}.`;
   } catch (e) { st.textContent = e.message; }
 }
-$('#syncBtn').addEventListener('click', () => doSync(true));
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') doSync(); });
+$('#syncBtn').addEventListener('click', () => { if (fbUser) fbSync().then(() => toast('Sincronizado com sua conta')); else if (sync.token) doSync(true); else showLogin('Entre com o Google pra salvar seus dados na nuvem e usar no celular e no computador.'); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { doSync(); fbSync(); } });
 addEventListener('online', () => doSync());
 
 // ---------------- dados de exemplo (genéricos, sem nada pessoal) ----------------
@@ -1258,6 +1512,11 @@ async function initWorld() {
 checkQuests();
 route();
 lockIfNeeded();
+$('#gLogin').addEventListener('click', doLogin);
+$('#loginSkip').addEventListener('click', () => { localStorage.setItem(LS_SKIP, '1'); hideLogin(); maybeTutorial(); });
+$('#loginDemo').addEventListener('click', () => { localStorage.setItem(LS_SKIP, '1'); hideLogin(); setMode('demo'); maybeTutorial(); });
+if (!localStorage.getItem(LS_SKIP) && !localStorage.getItem(LS_WAS)) showLogin(); else if (!localStorage.getItem(LS_WAS)) maybeTutorial();
+initFB();
 initWorld();
 if (sync.token && mode === 'real') { setDot('ok'); doSync(); }
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
