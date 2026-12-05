@@ -1311,7 +1311,7 @@ document.addEventListener('click', (e) => {
   else if (a === 'j-prev' || a === 'j-next') { jYm = ymAdd(jYm, a === 'j-prev' ? -1 : 1); markVisit('jornada'); sfx('tap'); render(); }
   else if (a === 'world-claim') { if (addEvent('mundo', 100, { id: `world:${t.dataset.ym}`, coins: 50 })) { lastPt = { x: innerWidth / 2, y: innerHeight / 2 }; confetti(200, ['#f5b82e', '#ffe38f', '#12a571', '#4da8c3']); sfx('win'); world?.cheer(); toast('Mundo conquistado!'); save(); render(); } }
   else if (a === 'login') { closeSheet(); if (fbReady) doLogin(); else showLogin(); }
-  else if (a === 'logout') { if (FB) FB.logout().then(() => { toast('Você saiu. Os dados continuam neste aparelho.'); closeSheet(); }); }
+  else if (a === 'logout') { if (FB) { localStorage.removeItem(LS_SKIP); localStorage.removeItem(LS_WAS); closeSheet(); FB.logout().then(() => { fbUser = null; showLogin('Você saiu da conta. Entre de novo quando quiser.'); }).catch(() => toast('Não deu pra sair agora. Tente de novo.')); } }
   else if (a === 'tutorial') tutorialSheet(0);
   else if (a === 'tut-prev') tutorialSheet(tutI - 1);
   else if (a === 'tut-next') { sfx('tap'); tutorialSheet(tutI + 1); }
