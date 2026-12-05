@@ -318,6 +318,7 @@ const hashStr = (s) => { let h = 2166136261; for (const ch of s) { h ^= ch.charC
 const coinIco = (sm) => `<span class="coin${sm ? ' sm' : ''}"></span>`;
 
 const THEMES = [
+  { id: 'auto', nome: 'Ao vivo: hora e clima', preco: 0, prev: 'linear-gradient(90deg, #ffd59a 0 25%, #8fc3ff 25% 50%, #c0507a 50% 75%, #0a1226 75%)' },
   { id: 'noite', nome: 'Noite', preco: 0, prev: 'radial-gradient(circle at 70% 30%, #4da8c3 0, transparent 40%), linear-gradient(160deg, #17406a, #0a1226)', dark: true },
   { id: 'ceu', nome: 'Céu claro', preco: 0, prev: 'linear-gradient(160deg, #dfe7ff, #f4f6fb)' },
   { id: 'por', nome: 'Pôr do sol', preco: 60, prev: 'linear-gradient(160deg, #ffb27a, #c0507a 45%, #1a0f2a)', dark: true },
@@ -337,7 +338,43 @@ const DECOR_LIST = [
 ];
 const SHOP = { temas: THEMES, heroi: SKIN_LIST, ilha: DECOR_LIST };
 const GEAR = [{ n: 2, nome: 'Boné' }, { n: 3, nome: 'Capa' }, { n: 4, nome: 'Espada e escudo' }, { n: 5, nome: 'Coroa' }, { n: 6, nome: 'Asas e aura' }];
-const curTheme = () => (THEMES.some((t) => t.id === data.settings.theme) ? data.settings.theme : 'noite');
+const curTheme = () => (THEMES.some((t) => t.id === data.settings.theme) ? data.settings.theme : 'auto');
+// ---------------- clima e hora do dia (tema "Ao vivo")
+const LS_CLIMA = 'grana.clima', LS_GEO = 'grana.geo';
+const DARK_THEMES = ['noite', 'por', 'dourado', 'nublado'];
+const WX = { limpo: ['☀️', 'Céu limpo'], nublado: ['☁️', 'Nublado'], chuva: ['🌧️', 'Chovendo'], tempestade: ['⛈️', 'Tempestade'], neve: ['❄️', 'Frio com neve'] };
+function wxKind(c) { if (c == null) return null; if (c <= 1) return 'limpo'; if (c === 2) return 'limpo'; if (c <= 48) return 'nublado'; if (c <= 67 || (c >= 80 && c <= 82)) return 'chuva'; if (c <= 77 || c === 85 || c === 86) return 'neve'; if (c >= 95) return 'tempestade'; return 'nublado'; }
+function clima() { try { const c = JSON.parse(localStorage.getItem(LS_CLIMA) || 'null'); return c && Date.now() - c.at < 3 * 3600e3 ? c : null; } catch { return null; } }
+function dayPhase(h = new Date().getHours() + new Date().getMinutes() / 60) { return h >= 5 && h < 7 ? 'amanhecer' : h >= 7 && h < 17 ? 'dia' : h >= 17 && h < 19 ? 'por' : 'noite'; }
+function liveWeather() { const c = clima(), ph = dayPhase(); return { kind: wxKind(c?.code) || 'limpo', night: ph === 'noite', phase: ph, temp: c?.temp, has: !!c }; }
+function liveTheme() { const w = liveWeather(); if (w.phase === 'noite') return 'noite'; if (w.phase === 'por') return w.kind === 'limpo' ? 'por' : 'nublado'; if (w.kind !== 'limpo') return 'nublado'; return w.phase === 'amanhecer' ? 'amanhecer' : 'ceu'; }
+const effTheme = () => (curTheme() === 'auto' ? liveTheme() : curTheme());
+let wxBusy = false;
+function fetchClima(lat, lon) {
+  const u = `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(2)}&longitude=${lon.toFixed(2)}&current=temperature_2m,weather_code,is_day&timezone=auto`;
+  return fetch(u).then((r) => r.json()).then((j) => { if (!j.current) throw new Error('sem clima'); localStorage.setItem(LS_CLIMA, JSON.stringify({ at: Date.now(), code: j.current.weather_code, temp: Math.round(j.current.temperature_2m), lat: +lat.toFixed(2), lon: +lon.toFixed(2) })); render(); });
+}
+function ensureClima(force) {
+  if (wxBusy || !navigator.geolocation || curTheme() !== 'auto') return;
+  if (!force && localStorage.getItem(LS_GEO) === 'no') return;
+  if (!$('#login')?.hidden) return;
+  let c = null; try { c = JSON.parse(localStorage.getItem(LS_CLIMA) || 'null'); } catch {}
+  if (!force && c && Date.now() - c.at < 30 * 60e3) return;
+  wxBusy = true;
+  if (c && !force) { fetchClima(c.lat, c.lon).catch(() => {}).finally(() => { wxBusy = false; }); return; }
+  navigator.geolocation.getCurrentPosition((pos) => { localStorage.setItem(LS_GEO, 'ok'); fetchClima(pos.coords.latitude, pos.coords.longitude).catch(() => toast('Não consegui ver o tempo agora.')).finally(() => { wxBusy = false; }); },
+    (e) => { wxBusy = false; if (e.code === 1) { localStorage.setItem(LS_GEO, 'no'); if (force) toast('Localização bloqueada. Libere nas permissões do navegador pra ver o tempo.'); } },
+    { enableHighAccuracy: false, timeout: 15000, maximumAge: 30 * 60e3 });
+}
+function wxSheet() {
+  const w = liveWeather(), auto = curTheme() === 'auto';
+  const ph = { amanhecer: '🌅 Amanhecendo', dia: '🌤️ Dia', por: '🌇 Pôr do sol', noite: '🌙 Noite' }[w.phase];
+  openSheet(`<h3>Visual ao vivo</h3><p class="muted">${auto ? 'As cores e a ilha mudam com a hora do dia e o tempo da sua cidade. De manhã fica claro, no fim da tarde vira pôr do sol, à noite fica azul-noite. Se chover, chove na ilha também.' : 'Você está usando um tema fixo. Escolha "Ao vivo" pra cores mudarem com a hora e o tempo.'}</p>
+    <div class="stat-grid" style="grid-template-columns:repeat(2,minmax(0,1fr));margin:14px 0"><div class="stat"><span>Agora</span><b>${ph}</b></div><div class="stat"><span>Tempo</span><b>${w.has ? `${WX[w.kind][0]} ${WX[w.kind][1]}${w.temp != null ? ' · ' + w.temp + '°' : ''}` : 'Sem localização'}</b></div></div>
+    ${auto ? `<button class="btn primary block" data-act="wx-geo">${w.has ? 'Atualizar o tempo' : 'Usar minha localização'}</button><p class="small muted" style="margin-top:8px">🔒 A localização fica só neste aparelho. Só a cidade aproximada vai pro serviço de previsão do tempo.</p>` : `<button class="btn primary block" data-act="wx-auto">Ligar visual ao vivo</button>`}`);
+}
+const PELES = [{ id: 'negra', nome: 'Negra', cor: '#5a3825' }, { id: 'marrom', nome: 'Marrom', cor: '#7d4f33' }, { id: 'parda', nome: 'Parda', cor: '#b07a52' }, { id: 'clara', nome: 'Clara', cor: '#f1c7a1' }];
+const curPele = () => (PELES.find((p) => p.id === data.settings.pele) || PELES[0]).cor;
 const curSkin = () => (SKIN_LIST.some((t) => t.id === data.settings.skin) ? data.settings.skin : 'azul');
 const curDecor = () => (Array.isArray(data.settings.decor) ? data.settings.decor : []);
 const skinColor = () => SKIN_LIST.find((x) => x.id === curSkin()).cor;
@@ -481,7 +518,7 @@ function shopSheet(tb) {
     const own = isOwned(shopTab, it.id);
     const eq = shopTab === 'temas' ? curTheme() === it.id : shopTab === 'heroi' ? curSkin() === it.id : curDecor().includes(it.id);
     const prev = shopTab === 'temas' ? `<div class="prev" style="background:${it.prev}"></div>`
-      : shopTab === 'heroi' ? `<div class="prev" style="background:var(--soft2)"><div style="position:relative;width:50px;height:70px;--skin:${it.cor}"><div class="hp-body"></div><div class="hp-head"></div></div></div>`
+      : shopTab === 'heroi' ? `<div class="prev" style="background:var(--soft2)"><div style="position:relative;width:50px;height:70px;--skin:${it.cor};--pele:${curPele()}"><div class="hp-body"></div><div class="hp-head"></div></div></div>`
         : `<div class="prev" style="background:var(--soft2);font-size:40px">${it.ico}</div>`;
     let btn;
     if (!own) btn = `<button class="btn sm gold" data-act="buy" data-kind="${shopTab}" data-id="${it.id}" ${bal < it.preco ? 'disabled' : ''}>${coinIco(1)} ${it.preco}</button>${bal < it.preco ? `<span class="small muted">faltam ${it.preco - bal}</span>` : ''}`;
@@ -491,6 +528,7 @@ function shopSheet(tb) {
   }).join('');
   openSheet(`<h3>Loja</h3><div class="shop-bal"><span>Moedas vêm de pagar contas, missões, desafios e do baú da semana.</span><b>${coinIco()} ${bal}</b></div>
     <div class="shop-tabs">${[['temas', 'Temas'], ['heroi', 'Herói'], ['ilha', 'Ilha']].map(([k, l]) => `<button data-act="shop-tab" data-id="${k}" class="${k === shopTab ? 'on' : ''}">${l}</button>`).join('')}</div>
+    ${shopTab === 'heroi' ? `<div class="pele-row"><span>Tom de pele</span>${PELES.map((p) => `<button class="pele ${curPele() === p.cor ? 'on' : ''}" data-act="pele" data-id="${p.id}" style="background:${p.cor}" title="${p.nome}" aria-label="Pele ${p.nome}"></button>`).join('')}</div>` : ''}
     <div class="shop-grid">${items}</div>
     <label class="toggle" style="margin-top:16px"><input type="checkbox" data-act="sound-toggle" ${soundOn ? 'checked' : ''}> Sons do jogo</label>
     <div class="sheet-actions"><button class="btn primary" data-close>Fechar</button></div>`);
@@ -513,7 +551,7 @@ function useItem(kind, id) {
 
 // herói (card do QG)
 function heroPortrait(n, cor) {
-  return `<div class="hero-port"><div style="--skin:${cor}">${n >= 6 ? '<i class="hp-wing l"></i><i class="hp-wing r"></i>' : ''}<div class="hp-body"></div><div class="hp-head"></div>${n >= 5 ? '<div class="hp-crown"></div>' : n >= 2 ? '<div class="hp-cap"></div>' : ''}${n >= 4 ? '<div class="hp-sword"></div>' : ''}</div></div>`;
+  return `<div class="hero-port"><div style="--skin:${cor};--pele:${curPele()}">${n >= 6 ? '<i class="hp-wing l"></i><i class="hp-wing r"></i>' : ''}<div class="hp-body"></div><div class="hp-head"></div>${n >= 5 ? '<div class="hp-crown"></div>' : n >= 2 ? '<div class="hp-cap"></div>' : ''}${n >= 4 ? '<div class="hp-sword"></div>' : ''}</div></div>`;
 }
 function heroCard() {
   const li = levelInfo(totalXP()), nx = GEAR.find((g) => g.n > li.n);
@@ -575,7 +613,7 @@ function showLogin(msg) {
   $('#gLogin').disabled = !fbReady;
   $('#loginMsg').textContent = msg || '';
 }
-function hideLogin() { const el = $('#login'); if (el) el.hidden = true; document.body.classList.remove('locked-login'); }
+function hideLogin() { const el = $('#login'); if (el) el.hidden = true; document.body.classList.remove('locked-login'); setTimeout(() => ensureClima(), 1200); }
 async function doLogin() {
   if (!FB) { $('#loginMsg').textContent = 'Sem conexão com o Google agora. Tente de novo ou jogue sem conta.'; return; }
   $('#gLogin').disabled = true; $('#loginMsg').textContent = 'Abrindo o Google…';
@@ -605,13 +643,14 @@ async function initFB() {
         fbUnsub = FB.watch(u.uid, onRemote, (e) => { console.warn('watch', e); if (String(e.code).includes('permission')) { setDot('err'); toast('Esse e-mail não tem acesso. Fale comigo pra liberar.'); } });
       } else {
         localStorage.removeItem(LS_WAS);
-        if (!localStorage.getItem(LS_SKIP)) showLogin();
+        closeSheet(); showLogin();
       }
       if ($('#sheetBg') && !$('#sheetBg').hidden && $('#acctBox')) $('#acctBox').innerHTML = acctHtml();
     });
   } catch (e) {
     console.warn('firebase indisponível', e);
-    if (!$('#login').hidden) showLogin('Sem internet pro login agora. Você pode jogar sem conta e entrar depois.');
+    showLogin('Sem internet pro login agora. Confira a conexão e toque no botão pra tentar de novo.');
+    $('#gLogin').disabled = false; $('#gLogin').querySelector('span').textContent = 'Tentar de novo'; $('#gLogin').onclick = () => location.reload();
   }
 }
 function onRemote(d) {
@@ -840,8 +879,14 @@ function render() {
   const s = data.settings;
   document.documentElement.style.setProperty('--acc', s.accent);
   document.documentElement.style.setProperty('--acc-d', shade(s.accent, -0.22));
-  const th = curTheme(), dark = !!THEMES.find((x) => x.id === th).dark;
+  const th = effTheme(), dark = DARK_THEMES.includes(th);
   document.body.dataset.theme = th;
+  document.documentElement.style.setProperty('--pele', curPele());
+  const lw = liveWeather(), wxOn = curTheme() === 'auto';
+  document.body.dataset.wx = wxOn ? lw.kind : 'limpo';
+  document.body.dataset.phase = wxOn ? lw.phase : '';
+  const wb = $('#wxBtn'); if (wb) { wb.hidden = !wxOn; wb.innerHTML = lw.has ? `<span>${lw.kind === 'limpo' ? { amanhecer: '🌅', dia: '☀️', por: '🌇', noite: '🌙' }[lw.phase] : WX[lw.kind][0]}</span><b>${lw.temp ?? ''}°</b>` : `<span>${{ amanhecer: '🌅', dia: '🌤️', por: '🌇', noite: '🌙' }[lw.phase]}</span>`; wb.title = lw.has ? WX[lw.kind][1] : 'Ver o tempo'; }
+  if (wxOn) setTimeout(() => ensureClima(), 800);
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#0b1530' : '#f4f6fb');
   document.documentElement.style.setProperty('--acc-l', dark ? s.accent + '2e' : shade(s.accent, 0.9));
   document.documentElement.style.setProperty('--acc-t', dark ? shade(s.accent, 0.5) : shade(s.accent, -0.22));
@@ -868,7 +913,7 @@ function render() {
   const jw = $('#jwrap'); if (jw) jw.scrollLeft = Math.max(0, Number(jw.dataset.hx) - jw.clientWidth / 2);
   if (world) {
     const ag = agenda(ymOf(today()));
-    world.update({ billsDue: ag.filter((i) => i.out && !i.paid && ['today', 'soon', 'late'].includes(i.status)).length, billsLate: ag.filter((i) => i.out && i.status === 'late').length, bossHp: bossHpRatio(), dreamPct: dreamRatio(), cards: cards().length || 3, accent: s.accent, level: li.n, skin: curSkin(), decor: curDecor(), theme: th });
+    world.update({ billsDue: ag.filter((i) => i.out && !i.paid && ['today', 'soon', 'late'].includes(i.status)).length, billsLate: ag.filter((i) => i.out && i.status === 'late').length, bossHp: bossHpRatio(), dreamPct: dreamRatio(), cards: cards().length || 3, accent: s.accent, level: li.n, skin: curSkin(), pele: curPele(), decor: curDecor(), theme: th, weather: curTheme() === 'auto' ? liveWeather() : null });
   }
   const fresh = badges().filter((b) => b.ok && !seenBadges.has(b.id));
   if (fresh.length) {
@@ -1311,6 +1356,9 @@ document.addEventListener('click', (e) => {
   else if (a === 'j-prev' || a === 'j-next') { jYm = ymAdd(jYm, a === 'j-prev' ? -1 : 1); markVisit('jornada'); sfx('tap'); render(); }
   else if (a === 'world-claim') { if (addEvent('mundo', 100, { id: `world:${t.dataset.ym}`, coins: 50 })) { lastPt = { x: innerWidth / 2, y: innerHeight / 2 }; confetti(200, ['#f5b82e', '#ffe38f', '#12a571', '#4da8c3']); sfx('win'); world?.cheer(); toast('Mundo conquistado!'); save(); render(); } }
   else if (a === 'login') { closeSheet(); if (fbReady) doLogin(); else showLogin(); }
+  else if (a === 'pele') { sfx('tap'); data.settings.pele = id; data.settings.updatedAt = now(); save(); render(); world?.cheer(); shopSheet(); }
+  else if (a === 'wx-geo') { closeSheet(); localStorage.removeItem(LS_GEO); ensureClima(true); toast('Vendo o tempo aí…'); }
+  else if (a === 'wx-auto') { data.settings.theme = 'auto'; data.settings.updatedAt = now(); save(); render(); wxSheet(); }
   else if (a === 'logout') { if (FB) { localStorage.removeItem(LS_SKIP); localStorage.removeItem(LS_WAS); closeSheet(); FB.logout().then(() => { fbUser = null; showLogin('Você saiu da conta. Entre de novo quando quiser.'); }).catch(() => toast('Não deu pra sair agora. Tente de novo.')); } }
   else if (a === 'tutorial') tutorialSheet(0);
   else if (a === 'tut-prev') tutorialSheet(tutI - 1);
@@ -1463,7 +1511,7 @@ async function connectGitHub(r) {
   } catch (e) { st.textContent = e.message; }
 }
 $('#syncBtn').addEventListener('click', () => { if (fbUser) fbSync().then(() => toast('Sincronizado com sua conta')); else if (sync.token) doSync(true); else showLogin('Entre com o Google pra salvar seus dados na nuvem e usar no celular e no computador.'); });
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { doSync(); fbSync(); } });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { doSync(); fbSync(); if (curTheme() === 'auto') render(); } });
 addEventListener('online', () => doSync());
 
 // ---------------- dados de exemplo (genéricos, sem nada pessoal) ----------------
@@ -1513,9 +1561,11 @@ checkQuests();
 route();
 lockIfNeeded();
 $('#gLogin').addEventListener('click', doLogin);
-$('#loginSkip').addEventListener('click', () => { localStorage.setItem(LS_SKIP, '1'); hideLogin(); maybeTutorial(); });
-$('#loginDemo').addEventListener('click', () => { localStorage.setItem(LS_SKIP, '1'); hideLogin(); setMode('demo'); maybeTutorial(); });
-if (!localStorage.getItem(LS_SKIP) && !localStorage.getItem(LS_WAS)) showLogin(); else if (!localStorage.getItem(LS_WAS)) maybeTutorial();
+localStorage.removeItem(LS_SKIP);
+showLogin(localStorage.getItem(LS_WAS) ? 'Entrando na sua conta…' : '');
+$('#wxBtn')?.addEventListener('click', () => { sfx('tap'); wxSheet(); });
+setInterval(() => { if (curTheme() === 'auto' && document.visibilityState === 'visible') render(); }, 5 * 60e3);
+if (!localStorage.getItem('grana.auto.mig')) { localStorage.setItem('grana.auto.mig', '1'); if (!data.settings.theme || data.settings.theme === 'noite') { data.settings.theme = 'auto'; data.settings.updatedAt = now(); save({ silent: true }); render(); } }
 initFB();
 initWorld();
 if (sync.token && mode === 'real') { setDot('ok'); doSync(); }

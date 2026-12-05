@@ -13,6 +13,8 @@ export const WORLD_THEMES = {
   por: { grass: 0x86b36b, rock: 0xc98b6b, rock2: 0xa06654, path: 0xf3d9b1, tree: 0x5f9e5a, tree2: 0x4a8448, trunk: 0x8a5a40, build: 0xfff1e2, hemi: [0xffc29a, 0x5a3a6a, 1.5], sun: [0xffa860, 2.3], exp: 1.05, flies: true, glow: 0.5 },
   menta: { grass: 0x9fe3c9, rock: 0xe6f3ee, rock2: 0xcfe6dd, path: 0xffffff, tree: 0x5cc7a0, tree2: 0x3fae88, trunk: 0xb08b6a, build: 0xffffff, hemi: [0xffffff, 0xd7f5ea, 1.9], sun: [0xffffff, 2.3], exp: 1.05, flies: false, glow: 0 },
   algodao: { grass: 0xf7cfe2, rock: 0xf3e6f5, rock2: 0xe2d1ea, path: 0xffffff, tree: 0xc6a3f2, tree2: 0xa985e4, trunk: 0xc9a3a3, build: 0xffffff, hemi: [0xffffff, 0xf6dcf0, 1.9], sun: [0xffffff, 2.3], exp: 1.05, flies: false, glow: 0 },
+  nublado: { grass: 0x7fae94, rock: 0xa9a2a0, rock2: 0x8d8684, path: 0xd9d4cc, tree: 0x4f9a77, tree2: 0x3f8466, trunk: 0x7a5f4c, build: 0xeef2f7, hemi: [0xcfd9e8, 0x4a5568, 1.45], sun: [0xdde6f2, 1.1], exp: 1.0, flies: false, glow: 0.35 },
+  amanhecer: { grass: 0x9ccf9a, rock: 0xe5c3a6, rock2: 0xcfa68a, path: 0xfbe8cf, tree: 0x6bb87c, tree2: 0x56a06a, trunk: 0x9a6c4c, build: 0xfff6ea, hemi: [0xffd9b8, 0x8a7aa8, 1.7], sun: [0xffc08a, 2.2], exp: 1.05, flies: false, glow: 0.2 },
   dourado: { grass: 0x2f6b5a, rock: 0x6b5a3a, rock2: 0x4f422a, path: 0xf5d27a, tree: 0xe3bb4c, tree2: 0xc99a2e, trunk: 0x6b4a2a, build: 0xfff4d6, hemi: [0xffe2a0, 0x2a2040, 1.3], sun: [0xffd27a, 2.1], exp: 1.1, flies: true, glow: 0.8 },
 };
 export const SKINS = { azul: 0x3b5bfd, verde: 0x12a571, vermelho: 0xe5484d, ninja: 0x1d2030, dourado: 0xf5b82e };
@@ -113,7 +115,8 @@ export function createWorld(container, { onPick } = {}) {
   hero.add(body);
   hero.add(mesh(new THREE.BoxGeometry(0.68, 0.1, 0.68), mat(0x5a3b2a), { y: 0.55 })); // cinto
   hero.add(mesh(new THREE.BoxGeometry(0.14, 0.12, 0.05), goldM, { y: 0.55, z: 0.34 }));
-  hero.add(mesh(new THREE.SphereGeometry(0.3, 14, 12), mat(C.skin), { y: 1.35 }));
+  const peleM = mat(0x5a3825, { roughness: 0.55 });
+  hero.add(mesh(new THREE.SphereGeometry(0.3, 14, 12), peleM, { y: 1.35 }));
   const hair = mesh(new THREE.SphereGeometry(0.31, 14, 12, 0, Math.PI * 2, 0, Math.PI / 2.2), mat(C.ink), { y: 1.42 });
   hero.add(hair);
   const eyeM = mat(C.ink);
@@ -332,6 +335,18 @@ export function createWorld(container, { onPick } = {}) {
     scene.add(c); clouds.push(c);
   }
 
+  // clima: chuva, sol, lua e raios
+  const NR = 420, rpos = new Float32Array(NR * 6), rseed = [];
+  for (let i = 0; i < NR; i++) rseed.push({ x: (Math.random() - 0.5) * 18, z: (Math.random() - 0.5) * 18, y: Math.random() * 12, v: 0.16 + Math.random() * 0.1 });
+  const rgeo = new THREE.BufferGeometry(); rgeo.setAttribute('position', new THREE.BufferAttribute(rpos, 3));
+  const rainM = new THREE.LineBasicMaterial({ color: 0xbcd4ff, transparent: true, opacity: 0.55, depthWrite: false });
+  const rain = new THREE.LineSegments(rgeo, rainM); rain.visible = false; rain.frustumCulled = false; scene.add(rain);
+  const orbM = new THREE.MeshBasicMaterial({ color: 0xffe08a });
+  const orb = new THREE.Mesh(new THREE.SphereGeometry(0.9, 24, 18), orbM);
+  const halo = new THREE.Mesh(new THREE.SphereGeometry(1.5, 24, 18), new THREE.MeshBasicMaterial({ color: 0xffd36b, transparent: true, opacity: 0.22, depthWrite: false }));
+  orb.add(halo); orb.position.set(-6, 8.5, -7); orb.visible = false; scene.add(orb);
+  let wx = { kind: 'limpo', night: false }, flash = 0, flashT = 3;
+
   let themeKey = '', glow = 0;
   function setTheme(k) {
     const th = WORLD_THEMES[k] || WORLD_THEMES.noite;
@@ -347,6 +362,23 @@ export function createWorld(container, { onPick } = {}) {
     cloudM.opacity = th.flies ? 0.35 : 1;
   }
   setTheme('noite');
+  function setWeather(w) {
+    wx = { kind: w?.kind || 'limpo', night: !!w?.night };
+    const th = WORLD_THEMES[themeKey] || WORLD_THEMES.noite;
+    sun.intensity = th.sun[1]; hemi.intensity = th.hemi[2]; cloudM.opacity = th.flies ? 0.35 : 1;
+    const k = wx.kind, wet = k === 'chuva' || k === 'tempestade' || k === 'neve';
+    rain.visible = wet;
+    rainM.color.set(k === 'neve' ? 0xffffff : 0xbcd4ff);
+    const grey = k === 'nublado' || wet;
+    cloudM.color.set(k === 'tempestade' ? 0x6b7280 : grey ? 0xb9c2cf : 0xffffff);
+    if (grey) cloudM.opacity = 0.95;
+    clouds.forEach((c, i) => { c.visible = k !== 'limpo' || i < 2; c.scale.setScalar((grey ? 1.35 : 0.9) + (i % 2) * 0.3); c.userData.y = (grey ? 4.6 : 3.6) + (i % 3) * 0.7; });
+    orb.visible = !grey;
+    orbM.color.set(wx.night ? 0xe8eeff : 0xffe08a);
+    halo.material.color.set(wx.night ? 0xbcd0ff : 0xffd36b);
+    orb.scale.setScalar(wx.night ? 0.6 : 1);
+    if (grey) sun.intensity = Math.min(sun.intensity, 1.1);
+  }
 
   // ---- interação
   const ray = new THREE.Raycaster();
@@ -462,6 +494,21 @@ export function createWorld(container, { onPick } = {}) {
     marker.position.set(fg.position.x, (lab ? lab.y : 2.5) + 0.75 + Math.sin(t * 3) * 0.1, fg.position.z);
     marker.rotation.y = t * 2;
 
+    if (rain.visible) {
+      const snow = wx.kind === 'neve', len = snow ? 0.06 : 0.45, sp = snow ? 0.25 : 1;
+      for (let i = 0; i < NR; i++) {
+        const r = rseed[i]; r.y -= r.v * sp * (wx.kind === 'tempestade' ? 1.4 : 1); if (r.y < -1) r.y = 11 + Math.random() * 2;
+        const dx = snow ? Math.sin(t + i) * 0.02 : 0.05;
+        r.x += snow ? dx : 0;
+        rpos.set([r.x, r.y, r.z, r.x - dx, r.y + len, r.z], i * 6);
+      }
+      rgeo.attributes.position.needsUpdate = true;
+    }
+    if (wx.kind === 'tempestade' && !reduce) {
+      flashT -= 0.016; if (flashT < 0) { flash = 1; flashT = 3 + Math.random() * 6; }
+      hemi.intensity = (WORLD_THEMES[themeKey] || WORLD_THEMES.noite).hemi[2] + flash * 3; flash = Math.max(0, flash - 0.08);
+    }
+    if (orb.visible) halo.scale.setScalar(1 + Math.sin(t * 1.5) * 0.05);
     clouds.forEach((cl) => {
       cl.userData.a += cl.userData.s * 16;
       cl.position.set(Math.cos(cl.userData.a) * cl.userData.r, cl.userData.y, Math.sin(cl.userData.a) * cl.userData.r);
@@ -500,6 +547,7 @@ export function createWorld(container, { onPick } = {}) {
     cheer() { cheer = 1; heroJump = 1; },
     update(s) {
       setTheme(s.theme || 'noite');
+      setWeather(s.weather);
       billsDue = s.billsDue || 0;
       bell.visible = s.billsLate > 0;
       const n = Math.round(Math.max(0, Math.min(1, s.dreamPct || 0)) * 24);
@@ -514,6 +562,7 @@ export function createWorld(container, { onPick } = {}) {
       boss.scale.setScalar(0.55 + 0.6 * bossHp);
       bossM.color.set(bossHp > 0.6 ? C.purple : bossHp > 0.3 ? 0xa78bfa : 0xc4b5fd);
       setCards(s.cards);
+      if (s.pele) peleM.color.set(s.pele);
       setGear(s.level || 1, s.skin || 'azul', s.accent);
       setDecor(s.decor || []);
     },
