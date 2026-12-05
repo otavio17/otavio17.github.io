@@ -1,5 +1,5 @@
 // Service worker: o app abre offline. Dados do GitHub nunca passam pelo cache.
-const CACHE = 'grana-v8';
+const CACHE = 'grana-v9';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'world.js', 'fb.js', 'vendor/three.module.min.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => {

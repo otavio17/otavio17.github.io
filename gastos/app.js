@@ -700,7 +700,80 @@ function tutorialSheet(i = 0) {
     <div class="tut-dots">${TUT.map((_, k) => `<i class="${k === tutI ? 'on' : ''}"></i>`).join('')}</div>
     <div class="sheet-actions">${tutI > 0 ? '<button class="btn ghost left" data-act="tut-prev">Voltar</button>' : '<button class="btn ghost left" data-close>Pular</button>'}${tutI < TUT.length - 1 ? '<button class="btn primary" data-act="tut-next">Próximo</button>' : '<button class="btn gold" data-act="tut-done">Bora jogar!</button>'}</div></div>`);
 }
-function maybeTutorial() { if (!localStorage.getItem(LS_TUT) && $('#sheetBg').hidden && $('#login').hidden) { localStorage.setItem(LS_TUT, '1'); setTimeout(() => tutorialSheet(0), 600); } }
+function maybeTutorial() { if (!localStorage.getItem(LS_TOUR) && !data.settings.tourVisto && $('#sheetBg').hidden && $('#login').hidden && !tourOn) { localStorage.setItem(LS_TOUR, '1'); localStorage.setItem(LS_TUT, '1'); if (mode === 'real') { data.settings.tourVisto = true; data.settings.updatedAt = now(); save(); } setTimeout(() => startTour(), 900); } }
+// ---------------- tour guiado (balões apontando cada coisa) ----------------
+const LS_TOUR = 'grana.tour.v1';
+const TOUR = [
+  { t: 'Bem-vindo, herói! 👋', b: 'Vou te mostrar onde fica cada coisa. Leva 1 minuto. Toque em <b>Próximo</b>.' },
+  { sel: '#meBtn', t: 'Você e seus ajustes', b: 'Seu nível e seu título. Toque aqui pra mudar seu nome, criar um PIN, ver onde ficam seus dados ou sair da conta.' },
+  { sel: '.xp', t: 'Barra de XP', b: 'Cada coisa boa que você faz enche essa barra. Encheu, sobe de nível e o herói ganha equipamento novo.' },
+  { sel: '#hearts', t: 'Seus corações', b: 'Você tem 5. Cada conta atrasada tira um. Pagou, ele volta.' },
+  { sel: '#streak', t: 'Ofensiva 🔥', b: 'Dias seguidos usando o app. Lance pelo menos um gasto por dia pra não perder.' },
+  { sel: '#coinBtn', t: 'Moedas', b: 'Você ganha moedas pagando contas e fazendo missões. Toque aqui pra abrir a <b>Loja</b>: temas, roupas e cor de pele do herói, decoração da ilha.' },
+  { sel: '#wxBtn', t: 'Clima ao vivo', b: 'As cores mudam com a hora do dia e o tempo da sua cidade. Se chove aí, chove na ilha. Toque pra ver ou atualizar.' },
+  { sel: '#syncBtn', t: 'Salvar na nuvem', b: 'Seus dados ficam na sua conta Google. Isso salva sozinho, mas se quiser forçar, toque aqui.' },
+  { sel: '#world', tab: 'qg', t: 'Sua ilha', b: 'Cada construção é uma área do app: Contas, Cartões, Chefões, Sonhos, Entradas. Toque nelas pra entrar. Arraste pra girar.' },
+  { sel: '.world-side [data-act="daily"]', t: 'Missões de hoje', b: '3 tarefas rápidas por dia. Fez as 3, ganha bônus.' },
+  { sel: '.world-side [data-act="journey"]', t: 'Jornada do mês', b: 'Cada conta do mês é uma fase. Pagou todas, chega no castelo e ganha moedas.' },
+  { sel: '.world-side [data-act="chest"]', t: 'Baú da semana', b: 'Uma vez por semana tem um baú com prêmio. Quando brilhar, abra.' },
+  { sel: '.world-side [data-act="tutorial"]', t: 'Guia', b: 'Esqueceu algo? Toque aqui e eu te mostro tudo de novo.' },
+  { sel: '#fab', t: 'Lançar gasto ➕', b: 'O botão mais importante. Digite o valor, escolha <b>Como pagou</b> (Crédito, Débito, Pix ou Dinheiro). No crédito, toque no <b>cartão</b> que usou e escolha as <b>parcelas</b>. Ele joga cada parcela na fatura certa.' },
+  { sel: '#tabs [data-tab="contas"]', t: 'Contas', b: 'Aluguel, luz, internet… tudo que tem data. O app te avisa antes de vencer.' },
+  { sel: '#tabs [data-tab="cartoes"]', t: 'Cartões', b: 'Cadastre seus cartões (Itaú, Nubank…). Mostra a fatura de cada mês, o limite livre e as parcelas rodando.' },
+  { sel: '#tabs [data-tab="chefoes"]', t: 'Chefões', b: 'Cada dívida é um chefão. Cada pagamento é um golpe. Comece pelo que está no Serasa.' },
+  { sel: '#tabs [data-tab="sonhos"]', t: 'Sonhos e investimentos', b: 'Coloque a foto do sonho e guarde um pouco por vez. Aqui também ficam seus investimentos.' },
+  { sel: '#tabs [data-tab="entradas"]', t: 'Entradas', b: 'O que entra: salário, extras e reembolsos. Assim o app calcula quanto sobra.' },
+  { sel: '#mentor', tab: 'qg', t: 'Seu mentor 🦉', b: 'Ele comemora quando você vai bem, mostra sua ofensiva, dá uma dica por dia e diz qual o seu próximo passo.' },
+  { t: 'Pronto! 🎉', b: 'Agora é só jogar. Quer entender como funcionam XP, moedas e chefões?', end: true },
+];
+let tourOn = false, tourI = 0;
+function tourEl() {
+  let el = $('#tour');
+  if (!el) {
+    el = document.createElement('div'); el.id = 'tour'; el.className = 'tour';
+    el.innerHTML = '<div class="tour-hole"></div><div class="tour-bub" role="dialog" aria-live="polite"></div>';
+    document.body.appendChild(el);
+    el.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-tour]'); if (!b) return;
+      const a = b.dataset.tour; sfx('tap');
+      if (a === 'next') tourGo(tourI + 1); else if (a === 'prev') tourGo(tourI - 1); else if (a === 'skip') endTour(); else if (a === 'rules') { endTour(); tutorialSheet(0); }
+    });
+    addEventListener('resize', () => tourOn && tourPlace());
+    addEventListener('keydown', (e) => { if (!tourOn) return; if (e.key === 'Escape') endTour(); if (e.key === 'ArrowRight') tourGo(tourI + 1); if (e.key === 'ArrowLeft') tourGo(tourI - 1); });
+  }
+  return el;
+}
+const tourTarget = (st) => { if (!st.sel) return null; const t = document.querySelector(st.sel); if (!t || t.hidden) return null; const r = t.getBoundingClientRect(); return r.width && r.height ? t : null; };
+function startTour() { closeSheet(); if (location.hash && location.hash !== '#qg') location.hash = '#qg'; tourOn = true; document.body.classList.add('touring'); tourEl().hidden = false; setTimeout(() => tourGo(0), 250); }
+function endTour() { tourOn = false; document.body.classList.remove('touring'); const el = $('#tour'); if (el) el.hidden = true; localStorage.setItem(LS_TOUR, '1'); }
+function tourGo(i) {
+  if (i < 0) return;
+  if (i >= TOUR.length) { endTour(); sfx('level'); world?.cheer(); return; }
+  const dir = i >= tourI ? 1 : -1; tourI = i;
+  const st = TOUR[i];
+  if (st.tab && (location.hash || '#qg') !== '#' + st.tab) { location.hash = '#' + st.tab; setTimeout(() => tourGo(i), 450); return; }
+  if (st.sel && !tourTarget(st)) { const n = i + dir; if (n >= 0 && n < TOUR.length) return tourGo(n); }
+  const t = tourTarget(st);
+  if (t) { const r = t.getBoundingClientRect(); if (r.height > innerHeight * 0.45) scrollBy({ top: r.top - 70, behavior: 'smooth' }); else if (r.top < 70 || r.bottom > innerHeight - 110) t.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+  const real = TOUR.filter((x) => !x.sel || tourTarget(x)).length, pos = TOUR.slice(0, i + 1).filter((x) => !x.sel || tourTarget(x)).length;
+  $('#tour .tour-bub').innerHTML = `<div class="tour-step">${pos} de ${real}</div><h4>${st.t}</h4><p>${st.b}</p>
+    <div class="tour-act">${st.end ? '<button class="btn ghost" data-tour="skip">Bora jogar!</button><button class="btn gold" data-tour="rules">Ver regras do jogo</button>' : `<button class="btn sm tour-skip" data-tour="skip">Pular ⏭</button><span style="flex:1"></span>${i ? '<button class="btn ghost sm" data-tour="prev">Voltar</button>' : ''}<button class="btn primary" data-tour="next">${i === 0 ? 'Começar' : 'Próximo'}</button>`}</div>`;
+  setTimeout(tourPlace, t ? 380 : 0);
+}
+function tourPlace() {
+  const st = TOUR[tourI], t = tourTarget(st), hole = $('#tour .tour-hole'), bub = $('#tour .tour-bub');
+  const bw = Math.min(340, innerWidth - 24); bub.style.width = bw + 'px';
+  if (!t) { hole.style.cssText = `left:${innerWidth / 2}px;top:${innerHeight / 2}px;width:0;height:0`; bub.style.left = (innerWidth - bw) / 2 + 'px'; bub.style.top = Math.max(20, (innerHeight - bub.offsetHeight) / 2) + 'px'; bub.dataset.arrow = ''; return; }
+  const r = t.getBoundingClientRect(), pad = 8;
+  hole.style.cssText = `left:${r.left - pad}px;top:${r.top - pad}px;width:${r.width + pad * 2}px;height:${r.height + pad * 2}px;border-radius:${Math.min(22, (r.height + pad * 2) / 2)}px`;
+  if (r.height > innerHeight * 0.45) { const bh2 = bub.offsetHeight; bub.style.left = (innerWidth - bw) / 2 + 'px'; bub.style.top = Math.max(8, innerHeight - bh2 - (innerWidth < 700 ? 96 : 110)) + 'px'; bub.dataset.arrow = ''; return; }
+  const bh = bub.offsetHeight, below = r.bottom + pad + 14 + bh < innerHeight - 8;
+  const top = below ? r.bottom + pad + 14 : Math.max(8, r.top - pad - 14 - bh);
+  const left = Math.max(12, Math.min(innerWidth - bw - 12, r.left + r.width / 2 - bw / 2));
+  bub.style.left = left + 'px'; bub.style.top = top + 'px';
+  bub.dataset.arrow = below ? 'up' : 'down';
+  bub.style.setProperty('--ax', Math.max(18, Math.min(bw - 18, r.left + r.width / 2 - left)) + 'px');
+}
 
 // investimentos
 const INV_TIPOS = { reserva: 'Reserva de emergência', tesouro: 'Tesouro Direto', cdb: 'CDB / conta que rende', acoes: 'Ações', fii: 'Fundos imobiliários', cripto: 'Cripto', outro: 'Outro' };
@@ -1395,7 +1468,7 @@ document.addEventListener('click', (e) => {
   else if (a === 'wx-geo') { closeSheet(); localStorage.removeItem(LS_GEO); ensureClima(true); toast('Vendo o tempo aí…'); }
   else if (a === 'wx-auto') { data.settings.theme = 'auto'; data.settings.updatedAt = now(); save(); render(); wxSheet(); }
   else if (a === 'logout') { if (FB) { localStorage.removeItem(LS_SKIP); localStorage.removeItem(LS_WAS); closeSheet(); FB.logout().then(() => { fbUser = null; showLogin('Você saiu da conta. Entre de novo quando quiser.'); }).catch(() => toast('Não deu pra sair agora. Tente de novo.')); } }
-  else if (a === 'tutorial') tutorialSheet(0);
+  else if (a === 'tutorial') startTour();
   else if (a === 'tut-prev') tutorialSheet(tutI - 1);
   else if (a === 'tut-next') { sfx('tap'); tutorialSheet(tutI + 1); }
   else if (a === 'tut-done') { localStorage.setItem(LS_TUT, '1'); closeSheet(); sfx('level'); world?.cheer(); }
