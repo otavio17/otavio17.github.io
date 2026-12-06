@@ -716,8 +716,8 @@ const TOUR = [
   { sel: '.world-side [data-act="daily"]', t: 'Missões de hoje', b: '3 tarefas rápidas por dia. Fez as 3, ganha bônus.' },
   { sel: '.world-side [data-act="journey"]', t: 'Jornada do mês', b: 'Cada conta do mês é uma fase. Pagou todas, chega no castelo e ganha moedas.' },
   { sel: '.world-side [data-act="chest"]', t: 'Baú da semana', b: 'Uma vez por semana tem um baú com prêmio. Quando brilhar, abra.' },
-  { sel: '.world-side [data-act="nota"]', t: 'Bloco de notas 📝', b: 'Escreva os gastos do dia do seu jeito, tipo "almoço 25, uber 18 pix, mercado 120 nubank". Eu entendo valor, categoria e cartão, você confere e lança tudo de uma vez.' },
-  { sel: '.world-side [data-act="graficos"]', t: 'Gráficos 📊', b: 'Pra onde vai seu dinheiro: por categoria, mês a mês, ritmo do mês e como você paga.' },
+  { sel: '#tabs [data-act="nota"]', t: 'Bloco de notas 📝', b: 'Escreva os gastos do dia do seu jeito, tipo "almoço 25, uber 18 pix, mercado 120 nubank". Eu entendo valor, categoria e cartão, você confere e lança tudo de uma vez.' },
+  { sel: '#tabs [data-tab="graficos"]', t: 'Gráficos 📊', b: 'Pra onde vai seu dinheiro: por categoria, mês a mês, ritmo do mês e como você paga.' },
   { sel: '.world-side [data-act="tutorial"]', t: 'Guia', b: 'Esqueceu algo? Toque aqui e eu te mostro tudo de novo.' },
   { sel: '#fab', t: 'Lançar gasto ➕', b: 'O botão mais importante. Digite o valor, escolha <b>Como pagou</b> (Crédito, Débito, Pix ou Dinheiro). No crédito, toque no <b>cartão</b> que usou e escolha as <b>parcelas</b>. Ele joga cada parcela na fatura certa.' },
   { sel: '#tabs [data-tab="contas"]', t: 'Contas', b: 'Aluguel, luz, internet… tudo que tem data. O app te avisa antes de vencer.' },
@@ -1667,7 +1667,7 @@ async function dreamPhoto(id, file) {
 }
 
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-act]'); if (!t || t.tagName === 'INPUT') return;
+  const t = e.target.closest('[data-act]'); if (!t || t.tagName === 'INPUT') return; if (t.tagName === 'A' && t.getAttribute('href')?.startsWith('#notas')) e.preventDefault();
   const a = t.dataset.act, id = t.dataset.id;
   if (a === 'pay') togglePay(t.dataset.pid);
   else if (a === 'add') expenseSheet(null, t.dataset.card);

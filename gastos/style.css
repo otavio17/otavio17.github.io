@@ -641,7 +641,7 @@ body.touring { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) { .tour-hole { animation: none; transition: none; } }
 
 /* ---------- v8: bloco de notas + gráficos ---------- */
-.world-side { grid-template-columns: repeat(2, auto); gap: 10px 12px; }
+
 .nota-in { min-height: 120px; resize: vertical; font: 500 16px/1.55 var(--font); padding: 12px 14px; }
 .nota-bar { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin: 10px 0 6px; flex-wrap: wrap; }
 .nota-bar .in { height: 40px; }
@@ -700,3 +700,12 @@ body.touring { overflow: hidden; }
 .insights p { margin: 0; padding: 10px 12px; border-radius: 12px; background: var(--soft); font-size: 14.5px; line-height: 1.5; }
 .viz-kpis { grid-template-columns: repeat(4, minmax(0,1fr)); }
 @media (max-width: 640px) { .viz-kpis { grid-template-columns: repeat(2, minmax(0,1fr)); } }
+/* dock com 9 itens (Gráficos e Notas) */
+.dock { width: min(760px, calc(100% - 16px)); }
+@media (max-width: 640px) {
+  .dock { padding: 6px 2px; gap: 0; }
+  .dock a { font-size: 9.5px; gap: 6px; min-width: 0; letter-spacing: -.1px; }
+  .dock a .dia { width: 28px; height: 28px; border-radius: 8px; }
+  .dock a .dia svg { width: 15px; height: 15px; }
+  .dock .fab .dia.big { width: 50px; height: 50px; }
+}
