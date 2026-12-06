@@ -716,6 +716,8 @@ const TOUR = [
   { sel: '.world-side [data-act="daily"]', t: 'Missões de hoje', b: '3 tarefas rápidas por dia. Fez as 3, ganha bônus.' },
   { sel: '.world-side [data-act="journey"]', t: 'Jornada do mês', b: 'Cada conta do mês é uma fase. Pagou todas, chega no castelo e ganha moedas.' },
   { sel: '.world-side [data-act="chest"]', t: 'Baú da semana', b: 'Uma vez por semana tem um baú com prêmio. Quando brilhar, abra.' },
+  { sel: '.world-side [data-act="nota"]', t: 'Bloco de notas 📝', b: 'Escreva os gastos do dia do seu jeito, tipo "almoço 25, uber 18 pix, mercado 120 nubank". Eu entendo valor, categoria e cartão, você confere e lança tudo de uma vez.' },
+  { sel: '.world-side [data-act="graficos"]', t: 'Gráficos 📊', b: 'Pra onde vai seu dinheiro: por categoria, mês a mês, ritmo do mês e como você paga.' },
   { sel: '.world-side [data-act="tutorial"]', t: 'Guia', b: 'Esqueceu algo? Toque aqui e eu te mostro tudo de novo.' },
   { sel: '#fab', t: 'Lançar gasto ➕', b: 'O botão mais importante. Digite o valor, escolha <b>Como pagou</b> (Crédito, Débito, Pix ou Dinheiro). No crédito, toque no <b>cartão</b> que usou e escolha as <b>parcelas</b>. Ele joga cada parcela na fatura certa.' },
   { sel: '#tabs [data-tab="contas"]', t: 'Contas', b: 'Aluguel, luz, internet… tudo que tem data. O app te avisa antes de vencer.' },
@@ -903,6 +905,236 @@ function mentorCard() {
   </div></section>`;
 }
 
+// ---------------- bloco de notas: escreve livre, o app entende e lança ----------------
+const LS_NOTA = 'grana.nota.rascunho';
+const CAT_WORDS = [
+  ['compras', ['mercado livre', 'shopee', 'amazon', 'shein', 'roupa', 'roupas', 'tenis', 'sapato', 'camisa', 'calca', 'loja', 'shopping', 'presente', 'magalu', 'aliexpress']],
+  ['delivery', ['ifood', 'delivery', 'rappi', 'pedido', 'ze delivery']],
+  ['mercado', ['mercado', 'supermercado', 'feira', 'padaria', 'acougue', 'hortifruti', 'atacadao', 'assai', 'sacolao', 'carrefour', 'extra']],
+  ['alimentacao', ['almoco', 'janta', 'jantar', 'cafe', 'lanche', 'restaurante', 'comida', 'marmita', 'salgado', 'acai', 'sorvete', 'pastel', 'hamburguer', 'pizza', 'cafezinho', 'agua de coco', 'refri']],
+  ['transporte', ['uber', 'onibus', 'metro', 'gasolina', 'combustivel', 'estacionamento', 'pedagio', 'taxi', 'bilhete', 'passagem de onibus', 'trem', 'moto', 'patinete', 'posto']],
+  ['casa', ['aluguel', 'luz', 'agua', 'internet', 'gas', 'condominio', 'energia', 'faxina', 'conta de']],
+  ['remedios', ['remedio', 'farmacia', 'drogaria', 'drogasil', 'pague menos']],
+  ['saude', ['medico', 'consulta', 'exame', 'dentista', 'academia', 'psicologo', 'terapia', 'plano de saude']],
+  ['lazer', ['cinema', 'bar', 'cerveja', 'show', 'jogo', 'game', 'festa', 'role', 'balada', 'ingresso', 'steam', 'psn']],
+  ['assinaturas', ['netflix', 'spotify', 'prime', 'assinatura', 'youtube', 'disney', 'hbo', 'max', 'icloud', 'chatgpt', 'globoplay', 'deezer']],
+  ['viagem', ['hotel', 'viagem', 'airbnb', 'hospedagem', 'passagem aerea', 'aviao']],
+];
+const fold = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+function guessCat(desc) {
+  const f = ' ' + fold(desc).replace(/[^a-z0-9 ]/g, ' ') + ' ';
+  for (const [id, ws] of CAT_WORDS) if (ws.some((w) => f.includes(' ' + w + ' ') || f.includes(' ' + w + 's '))) if (data.categories.some((c) => c.id === id && !c.deleted)) return id;
+  const byName = data.categories.find((c) => !c.deleted && f.includes(' ' + fold(c.nome).split(/[ /]/)[0] + ' '));
+  if (byName) return byName.id;
+  const prev = live('expenses').filter((e) => fold(e.desc) && f.includes(' ' + fold(e.desc) + ' ')).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))[0];
+  return prev ? prev.cat : 'outros';
+}
+// tira forma de pagamento, cartão e parcelas do texto (mantém acentos do resto)
+const GENERIC_CARD_W = ['cartao', 'credito', 'de', 'do', 'da', 'beneficio', 'card', 'o', 'a'];
+function pickPay(txt) {
+  let toks = String(txt || '').split(/\s+/).filter(Boolean), pag = null, parc = 1;
+  const F = () => toks.map(fold).map((t) => t.replace(/[^a-z0-9]/g, ''));
+  let f = F();
+  const pi = f.findIndex((t, i) => /^\d{1,2}x$/.test(t) || (/^\d{1,2}$/.test(t) && /^(x|vezes)$/.test(f[i + 1] || '')));
+  if (pi >= 0) { parc = Math.min(24, Math.max(1, parseInt(f[pi]))); toks.splice(pi, /x$/.test(f[pi]) ? 1 : 2); f = F(); }
+  const cs = cards().map((c) => ({ c, w: fold(c.nome).split(/\s+/).map((t) => t.replace(/[^a-z0-9]/g, '')).filter(Boolean) }));
+  // 1) nome completo do cartão
+  for (const { c, w } of cs) { for (let i = 0; i + w.length <= f.length; i++) if (w.every((x, k) => f[i + k] === x)) { pag = c.id; toks.splice(i, w.length); f = F(); break; } if (pag) break; }
+  // 2) palavra que só aquele cartão tem (itau, nubank, laranja…)
+  if (!pag) for (const { c, w } of cs) { const uniq = w.filter((x) => x.length > 2 && !GENERIC_CARD_W.includes(x) && !cs.some((o) => o.c !== c && o.w.includes(x))); const i = f.findIndex((t) => uniq.includes(t)); if (i >= 0) { pag = c.id; toks.splice(i, 1); if (['cartao', 'credito', 'no', 'na'].includes(f[i - 1])) toks.splice(i - 1, 1); f = F(); break; } }
+  const KW = { pix: 'pix', debito: 'debito', dinheiro: 'dinheiro', especie: 'dinheiro', credito: 'credito', cartao: 'credito' };
+  const ki = f.findIndex((t) => KW[t]);
+  if (ki >= 0) { const k = KW[f[ki]]; toks.splice(ki, 1); f = F(); if (!pag) pag = k === 'credito' ? (cards()[0]?.id || null) : k; }
+  while (toks.length && /^(no|na|com|de|do|da|em|pelo|pela|via|e)$/i.test(fold(toks[toks.length - 1]))) toks.pop();
+  if (parc > 1 && pag && !isCard(pag)) parc = 1;
+  return { pag, parc, rest: toks.join(' ').trim() };
+}
+function parseNota(text, baseDate) {
+  const out = [];
+  String(text || '').split(/\n|;/).forEach((line) => {
+    let ln = line.trim(); if (!ln) return;
+    let date = baseDate;
+    if (/\bontem\b/i.test(fold(ln))) { const d = parseD(baseDate); d.setDate(d.getDate() - 1); date = dstr(d); ln = ln.replace(/\bontem\b/i, ''); }
+    else if (/\banteontem\b/i.test(fold(ln))) { const d = parseD(baseDate); d.setDate(d.getDate() - 2); date = dstr(d); ln = ln.replace(/\banteontem\b/i, ''); }
+    const re = /(?:r\$\s*)?(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?)(?!\d)(\s*(?:x|vezes)\b)?/gi;
+    let last = 0, mm, pend = '';
+    const items = [];
+    while ((mm = re.exec(ln))) {
+      const before = ln.slice(last, mm.index); last = re.lastIndex;
+      if (mm[2]) { if (items.length) items[items.length - 1].extra += ' ' + before + ' ' + mm[1] + 'x'; continue; }
+      const txt = (pend + ' ' + before).replace(/^[\s,.\-+:e]+|[\s,.\-+:]+$/gi, '').replace(/^e\s+/i, '');
+      pend = '';
+      if (items.length && txt && !items[items.length - 1].desc.trim()) { items[items.length - 1].desc = txt; }
+      const v = parseMoney(mm[1]);
+      if (!(v > 0)) continue;
+      const it = { desc: txt, valor: v, extra: '', date };
+      // texto antes que é só forma de pagamento do item anterior? ("uber 18 pix, mercado 50")
+      if (items.length) { const pp = pickPay(txt); if (pp.pag && pp.rest.split(' ').length > 0) { const prevIt = items[items.length - 1]; const head = txt.split(/,/); if (head.length > 1) { prevIt.extra += ' ' + head[0]; it.desc = head.slice(1).join(',').trim(); } } }
+      items.push(it);
+    }
+    const tail = ln.slice(last).trim();
+    if (tail && items.length) { const t2 = tail.replace(/^[,\s]+/, ''); if (pickPay(t2).pag || /\d+\s*x/i.test(t2)) items[items.length - 1].extra += ' ' + t2; else if (!items[items.length - 1].desc) items[items.length - 1].desc = t2; }
+    items.forEach((it) => {
+      const p1 = pickPay(it.desc + ' ' + it.extra);
+      let desc = it.desc;
+      const pd = pickPay(desc); desc = pd.rest || desc;
+      desc = desc.replace(/\s+/g, ' ').replace(/^[,\s]+|[,\s]+$/g, '');
+      desc = desc ? desc[0].toUpperCase() + desc.slice(1) : 'Gasto';
+      out.push({ id: uid(), desc, valor: it.valor, cat: guessCat(desc), pag: p1.pag || localStorage.getItem('grana.lastPag') || 'pix', parcelas: p1.parc, data: it.date });
+    });
+  });
+  return out.map((o) => ({ ...o, pag: o.pag === 'credito' ? (cards()[0]?.id || 'pix') : (['pix', 'debito', 'dinheiro'].includes(o.pag) || isCard(o.pag) ? o.pag : 'pix') }));
+}
+const payLabel = (p) => (isCard(p) ? cardName(p) : { pix: 'Pix', debito: 'Débito', dinheiro: 'Dinheiro' }[p] || 'Pix');
+function notaSheet() {
+  let items = [], dataNota = today();
+  const draft = localStorage.getItem(LS_NOTA) || '';
+  const pays = [['pix', 'Pix'], ['debito', 'Débito'], ['dinheiro', 'Dinheiro'], ...cards().map((c) => [c.id, '💳 ' + c.nome])];
+  openSheet(`<h3>📝 Bloco de notas</h3>
+    <p class="muted" style="margin:-6px 0 12px">Escreva do seu jeito, um gasto por linha ou separado por vírgula. Eu entendo o valor, a categoria e como pagou. Você confere e lança tudo de uma vez.</p>
+    <textarea class="in nota-in" id="nTxt" rows="5" placeholder="almoço 25&#10;uber 18,50 pix&#10;mercado 120 nubank&#10;tênis 300 itaú 3x&#10;ontem farmácia 42">${esc(draft)}</textarea>
+    <div class="nota-bar"><label class="field" style="margin:0"><span>Dia dos gastos</span><input class="in" id="nData" type="date" value="${today()}"></label><span class="small muted" id="nHint"></span></div>
+    <div id="nList" class="nota-list"></div>
+    <div class="sheet-actions"><button type="button" class="btn ghost left" id="nClear">Limpar</button><button type="button" class="btn ghost" data-close>Fechar</button><button type="button" class="btn gold" id="nGo" disabled>Lançar</button></div>`, (s) => {
+    const txt = s.querySelector('#nTxt');
+    const paint = () => {
+      const tot = items.reduce((a, i) => a + i.valor, 0);
+      s.querySelector('#nHint').textContent = items.length ? `${items.length} gasto(s) · ${money(tot)}` : 'Escreva acima que eu vou entendendo.';
+      s.querySelector('#nGo').disabled = !items.length;
+      s.querySelector('#nGo').textContent = items.length ? `Lançar ${items.length} · +${Math.min(items.length, 10) * 5} XP` : 'Lançar';
+      s.querySelector('#nList').innerHTML = items.length ? `<div class="small muted" style="margin:4px 0 8px">O que eu entendi (dá pra corrigir):</div>` + items.map((it, k) => `<div class="nota-row" data-k="${k}">
+        <i class="nota-dot" style="background:${esc(cat(it.cat).cor)}"></i>
+        <input class="in nota-desc" data-f="desc" value="${esc(it.desc)}" aria-label="Descrição">
+        <input class="in nota-val num" data-f="valor" inputmode="decimal" value="${esc(toInput(it.valor))}" aria-label="Valor">
+        <select class="in" data-f="cat" aria-label="Categoria">${catOptions().map(([id, n]) => `<option value="${esc(id)}" ${id === it.cat ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
+        <select class="in" data-f="pag" aria-label="Pagamento">${pays.map(([v, l]) => `<option value="${esc(v)}" ${v === it.pag ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
+        <select class="in" data-f="parcelas" aria-label="Parcelas" ${isCard(it.pag) ? '' : 'hidden'}>${Array.from({ length: 24 }, (_, n) => `<option value="${n + 1}" ${n + 1 === it.parcelas ? 'selected' : ''}>${n ? n + 1 + 'x' : 'à vista'}</option>`).join('')}</select>
+        <span class="small muted nota-meta">${it.data !== dataNota ? 'ontem' : ''}</span>
+        <button type="button" class="nota-x" data-del="${k}" aria-label="Tirar">✕</button></div>`).join('') : '';
+    };
+    const parse = () => { dataNota = s.querySelector('#nData').value || today(); localStorage.setItem(LS_NOTA, txt.value); items = parseNota(txt.value, dataNota); paint(); };
+    let tm; txt.addEventListener('input', () => { clearTimeout(tm); tm = setTimeout(parse, 250); });
+    s.querySelector('#nData').addEventListener('change', parse);
+    s.querySelector('#nList').addEventListener('change', (e) => {
+      const row = e.target.closest('[data-k]'); if (!row) return; const it = items[+row.dataset.k], f = e.target.dataset.f;
+      if (f === 'valor') it.valor = parseMoney(e.target.value) || 0; else if (f === 'parcelas') it.parcelas = +e.target.value; else it[f] = e.target.value;
+      if (f === 'pag' && !isCard(it.pag)) it.parcelas = 1;
+      paint();
+    });
+    s.querySelector('#nList').addEventListener('input', (e) => { if (e.target.dataset.f === 'desc') { const it = items[+e.target.closest('[data-k]').dataset.k]; it.desc = e.target.value; } });
+    s.querySelector('#nList').addEventListener('click', (e) => { const b = e.target.closest('[data-del]'); if (!b) return; items.splice(+b.dataset.del, 1); paint(); });
+    s.querySelector('#nClear').addEventListener('click', () => { txt.value = ''; parse(); txt.focus(); });
+    s.querySelector('#nGo').addEventListener('click', () => {
+      const ok = items.filter((i) => i.valor > 0); if (!ok.length) return;
+      const todays = live('events').filter((ev) => ev.tipo === 'gasto' && dstr(new Date(ev.t)) === today()).length;
+      ok.forEach((it, k) => {
+        const o = { id: uid(), valor: it.valor, desc: it.desc, cat: it.cat, pag: it.pag, data: it.data, parcelas: isCard(it.pag) ? it.parcelas : 1, reemb: false, createdAt: now() + k };
+        upsert('expenses', o); addEvent('gasto', todays + k < 10 ? 5 : 0, { id: 'xp:exp:' + o.id, silent: k > 0 });
+      });
+      localStorage.removeItem(LS_NOTA); closeSheet(); save(); render(); sfx('coin'); confetti(60);
+      toast(`${ok.length} gasto(s) lançado(s): ${money(ok.reduce((a, i) => a + i.valor, 0))}`);
+    });
+    parse(); if (!draft) txt.focus();
+  });
+}
+
+// ---------------- gráficos ----------------
+const PAY_COLS = { credito: ['#257de0', '#338ced'], debito: ['#f47230', '#e76624'], pix: ['#00b894', '#00a888'], dinheiro: ['#f2a600', '#d28e05'] };
+const isDarkNow = () => DARK_THEMES.includes(document.body.dataset.theme);
+const payKind = (p) => (isCard(p) ? 'credito' : ['debito', 'pix', 'dinheiro'].includes(p) ? p : 'pix');
+const expsOf = (ym) => live('expenses').filter((e) => ymOf(e.data) === ym);
+function chartTipInit() {
+  if ($('#vizTip')) return;
+  const tip = document.createElement('div'); tip.id = 'vizTip'; tip.className = 'viz-tip'; tip.hidden = true; document.body.appendChild(tip);
+  const show = (e) => { const t = e.target.closest?.('[data-tip]'); if (!t) { tip.hidden = true; return; } tip.innerHTML = t.dataset.tip; tip.hidden = false; const x = (e.touches?.[0] || e).clientX, y = (e.touches?.[0] || e).clientY; tip.style.left = Math.min(innerWidth - tip.offsetWidth - 8, Math.max(8, x - tip.offsetWidth / 2)) + 'px'; tip.style.top = Math.max(8, y - tip.offsetHeight - 14) + 'px'; };
+  document.addEventListener('pointermove', show); document.addEventListener('pointerdown', show);
+  addEventListener('scroll', () => { tip.hidden = true; }, { passive: true });
+}
+function renderGraficos() {
+  chartTipInit();
+  const ym = ymOf(today()), prevYm = ymAdd(ym, -1), dNow = new Date().getDate(), dim = daysIn(ym);
+  const ex = expsOf(ym), exPrev = expsOf(prevYm);
+  const tot = ex.reduce((a, e) => a + e.valor, 0);
+  const prevSame = exPrev.filter((e) => parseD(e.data).getDate() <= dNow).reduce((a, e) => a + e.valor, 0);
+  const prevTot = exPrev.reduce((a, e) => a + e.valor, 0);
+  const media = Math.round(tot / Math.max(1, dNow)), prev = Math.round(media * dim);
+  const diff = prevSame ? (tot - prevSame) / prevSame : null;
+  const mes = (m) => MES[parseD(m + '-01').getMonth()];
+  // ritmo do mês: acumulado dia a dia, este mês x mês passado
+  const cum = (list, n) => { const byDay = Array(n + 1).fill(0); list.forEach((e) => { byDay[parseD(e.data).getDate()] += e.valor; }); let a = 0; return byDay.map((v) => (a += v)); };
+  const cNow = cum(ex, dim).slice(0, dNow + 1), cPrev = cum(exPrev, daysIn(prevYm));
+  const narrow = innerWidth < 700, W = narrow ? 360 : 640, H = narrow ? 200 : 220, L = 8, R = 62, T = 14, B = 26, maxY = Math.max(1, ...cNow, ...cPrev) * 1.08, maxD = Math.max(dim, cPrev.length - 1);
+  const X = (d) => L + (d - 1) / (maxD - 1) * (W - L - R), Y = (v) => T + (1 - v / maxY) * (H - T - B);
+  const path = (arr) => arr.slice(1).map((v, i) => `${i ? 'L' : 'M'}${X(i + 1).toFixed(1)},${Y(v).toFixed(1)}`).join('');
+  const raw = maxY / 1.08 / 4, mag = Math.pow(10, Math.floor(Math.log10(Math.max(1, raw)))), step = [1, 2, 2.5, 5, 10].map((k) => k * mag).find((k) => k >= raw) || raw;
+  const ticks = []; for (let v = step; v <= maxY; v += step) ticks.push(v);
+  const grid = ticks.map((v) => `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" class="viz-grid"/><text x="${W - R + 6}" y="${Y(v) + 4}" class="viz-ax">${moneyShort(v)}</text>`).join('');
+  const hits = Array.from({ length: maxD }, (_, i) => i + 1).map((d) => `<rect x="${X(d) - (W - L - R) / maxD / 2}" y="${T}" width="${(W - L - R) / maxD}" height="${H - T - B}" fill="transparent" data-tip="<b>Dia ${d}</b><br>${mes(ym)}: ${d <= dNow ? money(cNow[d]) : '—'}<br>${mes(prevYm)}: ${d < cPrev.length ? money(cPrev[d]) : '—'}"/>`).join('');
+  const ritmo = `<svg viewBox="0 0 ${W} ${H}" class="viz" role="img" aria-label="Gasto acumulado do mês, comparado com o mês passado">
+    ${grid}<line x1="${L}" x2="${W - R}" y1="${Y(0)}" y2="${Y(0)}" class="viz-base"/>
+    ${[1, 10, 20, maxD].map((d) => `<text x="${X(d)}" y="${H - 6}" class="viz-ax" text-anchor="middle">${d}</text>`).join('')}
+    <path d="${path(cPrev)}" class="viz-line prev"/><path d="${path(cNow)}" class="viz-line now"/>
+    <circle cx="${X(dNow)}" cy="${Y(cNow[dNow])}" r="5" class="viz-dot now"/>
+    <text x="${Math.min(X(dNow) + 8, W - R - 4)}" y="${Y(cNow[dNow]) - 8}" class="viz-lab">${mes(ym)}</text>
+    <text x="${X(cPrev.length - 1) - 4}" y="${Y(cPrev[cPrev.length - 1]) - 8}" class="viz-lab muted" text-anchor="end">${mes(prevYm)}</text>
+    ${hits}</svg>`;
+  // categorias
+  const byCat = {}; ex.forEach((e) => { byCat[e.cat] = (byCat[e.cat] || 0) + e.valor; });
+  let cats = Object.entries(byCat).sort((a, b) => b[1] - a[1]);
+  if (cats.length > 7) { const rest = cats.slice(6).reduce((a, [, v]) => a + v, 0); cats = [...cats.slice(0, 6), ['__outros', rest]]; }
+  const cMax = Math.max(1, ...cats.map(([, v]) => v));
+  const catHtml = cats.map(([id, v]) => { const c = id === '__outros' ? { nome: 'Outras', cor: '#94a3b8' } : cat(id), pct = tot ? Math.round(v / tot * 100) : 0, n = ex.filter((e) => (id === '__outros' ? !cats.slice(0, 6).some(([k]) => k === e.cat) : e.cat === id)).length;
+    return `<div class="hbar" data-tip="<b>${esc(c.nome)}</b><br>${money(v)} · ${pct}% do mês<br>${n} gasto(s)"><div class="hbar-top"><span><i style="background:${esc(c.cor)}"></i>${esc(c.nome)}</span><span class="num"><b>${money(v)}</b> <span class="muted">${pct}%</span></span></div><div class="hbar-track"><i style="width:${(v / cMax * 100).toFixed(1)}%;background:${esc(c.cor)}"></i></div></div>`; }).join('');
+  // 6 meses
+  const months = [-5, -4, -3, -2, -1, 0].map((k) => ymAdd(ym, k)), mv = months.map((m) => expsOf(m).reduce((a, e) => a + e.valor, 0));
+  const mMax = Math.max(1, ...mv), avg6 = mv.slice(0, 5).filter(Boolean);
+  const avgV = avg6.length ? Math.round(avg6.reduce((a, b) => a + b, 0) / avg6.length) : 0;
+  const BW = innerWidth < 700 ? 360 : 640, BH = 200, bw = (BW - 20) / 6;
+  const bars = `<svg viewBox="0 0 ${BW} ${BH}" class="viz" role="img" aria-label="Gasto total por mês, últimos 6 meses">
+    ${avgV ? `<line x1="10" x2="${BW - 10}" y1="${20 + (1 - avgV / mMax) * (BH - 60)}" y2="${20 + (1 - avgV / mMax) * (BH - 60)}" class="viz-avg"/><text x="12" y="${14 + (1 - avgV / mMax) * (BH - 60)}" class="viz-ax">média ${moneyShort(avgV)}</text>` : ''}
+    ${months.map((m, i) => { const h = Math.max(mv[i] ? 4 : 0, mv[i] / mMax * (BH - 60)), x = 10 + i * bw + bw * 0.2, y = BH - 40 - h; return `<g data-tip="<b>${mes(m)}</b><br>${money(mv[i])}${i === 5 ? ' (até hoje)' : ''}"><rect x="${10 + i * bw}" y="10" width="${bw}" height="${BH - 30}" fill="transparent"/><path d="M${x},${BH - 40}V${y + 4}q0,-4 4,-4h${bw * 0.6 - 8}q4,0 4,4V${BH - 40}Z" class="viz-bar ${i === 5 ? 'now' : ''}"/>${mv[i] ? `<text x="${x + bw * 0.3}" y="${y - 6}" class="viz-lab" text-anchor="middle">${moneyShort(mv[i])}</text>` : ''}<text x="${x + bw * 0.3}" y="${BH - 20}" class="viz-ax" text-anchor="middle">${MES3[parseD(m + '-01').getMonth()]}</text></g>`; }).join('')}
+    <line x1="10" x2="${BW - 10}" y1="${BH - 40}" y2="${BH - 40}" class="viz-base"/></svg>`;
+  // forma de pagamento
+  const pk = { credito: 0, debito: 0, pix: 0, dinheiro: 0 }; ex.forEach((e) => { pk[payKind(e.pag)] += e.valor; });
+  const pn = { credito: 'Crédito', debito: 'Débito', pix: 'Pix', dinheiro: 'Dinheiro' }, dk = isDarkNow() ? 1 : 0;
+  const payOrder = Object.keys(pk).filter((k) => pk[k] > 0);
+  const payHtml = tot ? `<div class="stack">${payOrder.map((k) => `<i style="flex:${pk[k]};background:${PAY_COLS[k][dk]}" data-tip="<b>${pn[k]}</b><br>${money(pk[k])} · ${Math.round(pk[k] / tot * 100)}%"></i>`).join('')}</div>
+    <div class="stack-leg">${payOrder.map((k) => `<span><i style="background:${PAY_COLS[k][dk]}"></i>${pn[k]} <b class="num">${Math.round(pk[k] / tot * 100)}%</b> <span class="muted num">${moneyShort(pk[k])}</span></span>`).join('')}</div>` : '';
+  const porCartao = cards().map((c) => [c, ex.filter((e) => e.pag === c.id).reduce((a, e) => a + e.valor, 0)]).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+  // dia da semana (últimos 60 dias)
+  const since = (() => { const d = new Date(); d.setDate(d.getDate() - 59); return dstr(d); })();
+  const dw = Array(7).fill(0); live('expenses').filter((e) => e.data >= since && e.data <= today()).forEach((e) => { dw[parseD(e.data).getDay()] += e.valor; });
+  const dwOrder = [1, 2, 3, 4, 5, 6, 0], dwMax = Math.max(1, ...dw), topDow = dw.indexOf(Math.max(...dw));
+  const dwHtml = `<div class="dow">${dwOrder.map((d) => `<div class="dow-col" data-tip="<b>${DOWL[d]}</b><br>${money(dw[d])} nos últimos 60 dias"><div class="dow-track"><i class="${d === topDow && dw[d] ? 'top' : ''}" style="height:${(dw[d] / dwMax * 100).toFixed(1)}%"></i></div><span>${DOWL[d].slice(0, 3)}</span></div>`).join('')}</div>`;
+  // maiores gastos
+  const top = [...ex].sort((a, b) => b.valor - a.valor).slice(0, 5);
+  // dicas
+  const ins = [];
+  if (diff !== null) ins.push(diff <= -0.05 ? `🏆 Você gastou <b>${Math.round(-diff * 100)}% menos</b> que no mesmo dia de ${mes(prevYm)}. Continua assim!` : diff >= 0.05 ? `⚠️ Você está <b>${Math.round(diff * 100)}% acima</b> de ${mes(prevYm)} no mesmo dia. Segura um pouco até o fim do mês.` : `👌 Você está no mesmo ritmo de ${mes(prevYm)}.`);
+  if (cats[0] && tot) ins.push(`🍩 <b>${esc(cats[0][0] === '__outros' ? 'Outras' : cat(cats[0][0]).nome)}</b> levou ${Math.round(cats[0][1] / tot * 100)}% do que você gastou no mês.`);
+  if (dw[topDow]) ins.push(`📅 <b>${DOWL[topDow][0].toUpperCase() + DOWL[topDow].slice(1)}</b> é o dia que você mais gasta. Vale planejar antes.`);
+  const deliv = byCat.delivery || 0; if (deliv > 0 && tot) ins.push(`🛵 Delivery no mês: <b>${money(deliv)}</b>. Cozinhar 2x por semana já economiza um bom tanto.`);
+  if (pk.credito && tot && pk.credito / tot > 0.6) ins.push(`💳 <b>${Math.round(pk.credito / tot * 100)}%</b> foi no crédito. Isso vira fatura mês que vem, fica de olho na aba Cartões.`);
+  return `<div class="view">
+    ${sectionHead('Gráficos', 'Pra onde seu dinheiro está indo, sem precisar fazer conta.', `<button class="btn gold" data-act="nota">📝 Bloco de notas</button>`)}
+    <section class="span-12"><div class="stat-grid viz-kpis">
+      <div class="stat"><span>Gasto em ${mes(ym)}</span><b>${moneyShort(tot)}</b></div>
+      <div class="stat"><span>Média por dia</span><b>${moneyShort(media)}</b></div>
+      <div class="stat"><span>Se continuar assim, fecha em</span><b>${moneyShort(prev)}</b></div>
+      <div class="stat"><span>vs. ${mes(prevYm)} no mesmo dia</span><b class="${diff === null ? '' : diff > 0.05 ? 'neg' : diff < -0.05 ? 'pos' : ''}">${diff === null ? '—' : (diff > 0 ? '▲ ' : '▼ ') + Math.abs(Math.round(diff * 100)) + '%'}</b></div>
+    </div></section>
+    ${ex.length || exPrev.length ? `
+    ${ins.length ? `<section class="card span-12 tilt"><h2>O que os números dizem</h2><div class="insights">${ins.map((t) => `<p>${t}</p>`).join('')}</div></section>` : ''}
+    <section class="card span-7 tilt"><h2>Ritmo do mês <span class="muted">quanto já saiu, dia a dia</span></h2>${ritmo}<div class="viz-leg"><span><i class="now"></i>${mes(ym)}</span><span><i class="prev"></i>${mes(prevYm)} (${moneyShort(prevTot)} no total)</span></div></section>
+    <section class="card span-5 tilt"><h2>Pra onde foi <span class="muted">${mes(ym)}</span></h2>${cats.length ? `<div class="hbars">${catHtml}</div>` : '<div class="empty">Nada lançado neste mês ainda.</div>'}</section>
+    <section class="card span-7 tilt"><h2>Últimos 6 meses</h2>${bars}</section>
+    <section class="card span-5 tilt"><h2>Como você paga</h2>${payHtml || '<div class="empty">Sem gastos no mês.</div>'}${porCartao.length ? `<div class="small muted" style="margin:14px 0 6px">No crédito, por cartão</div><div class="list">${porCartao.map(([c, v]) => `<div class="mini-row"><span><i style="background:${esc(c.cor || '#3b5bfd')}"></i>${esc(c.nome)}</span><b class="num">${money(v)}</b></div>`).join('')}</div>` : ''}</section>
+    <section class="card span-5 tilt"><h2>Dia da semana <span class="muted">últimos 60 dias</span></h2>${dwHtml}</section>
+    <section class="card span-7 tilt"><h2>Maiores gastos de ${mes(ym)}</h2>${top.length ? `<div class="list">${top.map(expRow).join('')}</div>` : '<div class="empty">Nada ainda.</div>'}</section>
+    ` : `<section class="card span-12"><div class="empty"><b>Ainda não tem gráfico</b>Lance alguns gastos (pelo + ou pelo bloco de notas) e os gráficos aparecem aqui.</div></section>`}
+  </div>`;
+}
+
 // ---------------- efeitos ----------------
 let toastT;
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2600); }
@@ -938,7 +1170,7 @@ function levelUp(n) {
 }
 
 // ---------------- render ----------------
-const views = { qg: renderQG, contas: renderContas, cartoes: renderCartoes, chefoes: renderChefoes, sonhos: renderSonhos, entradas: renderEntradas };
+const views = { graficos: renderGraficos, qg: renderQG, contas: renderContas, cartoes: renderCartoes, chefoes: renderChefoes, sonhos: renderSonhos, entradas: renderEntradas };
 let tab = 'qg';
 let calYm = ymOf(today()), calSel = null;
 const seenBadges = new Set(JSON.parse(localStorage.getItem(LS_SEEN) || '[]'));
@@ -1037,8 +1269,8 @@ function renderQG() {
     <section class="card span-7 tilt"><h2>Desafios da semana <span class="muted">renova toda segunda</span></h2>${chHtml}</section>
     ${chestCard()}
     <section class="card span-7 tilt"><h2>Conquistas <span class="muted">${bd.filter((b) => b.ok).length}/${bd.length}</span></h2><div class="badges">${bd.map((b) => `<div class="badge ${b.ok ? '' : 'locked'}"><div class="medal"><span>${esc(b.s)}</span></div><b>${esc(b.nome)}</b><small>${esc(b.sub)}</small></div>`).join('')}</div></section>
-    <section class="card span-5 tilt"><h2>Gastos do mês por categoria</h2>${cs.length ? `<div class="list">${cs.slice(0, 6).map(([id, v]) => `<div><div style="display:flex;justify-content:space-between;font-size:14px;font-weight:600;margin-bottom:4px"><span>${esc(cat(id).nome)}</span><span class="num">${money(v)}</span></div><div class="bar"><i style="width:${(v / csMax * 100).toFixed(1)}%;background:${esc(cat(id).cor)}"></i></div></div>`).join('')}</div>` : `<div class="empty"><b>Nada lançado ainda</b>Toque no + dourado pra lançar seu primeiro gasto.</div>`}</section>
-    <section class="card span-12 tilt"><h2>Últimos gastos <button class="link-btn" data-act="add">+ lançar</button></h2>${recent.length ? `<div class="list">${recent.map(expRow).join('')}</div>` : `<div class="empty">Seus gastos aparecem aqui.</div>`}</section>
+    <section class="card span-5 tilt"><h2>Gastos do mês por categoria <a class="link-btn" href="#graficos">ver gráficos</a></h2>${cs.length ? `<div class="list">${cs.slice(0, 6).map(([id, v]) => `<div><div style="display:flex;justify-content:space-between;font-size:14px;font-weight:600;margin-bottom:4px"><span>${esc(cat(id).nome)}</span><span class="num">${money(v)}</span></div><div class="bar"><i style="width:${(v / csMax * 100).toFixed(1)}%;background:${esc(cat(id).cor)}"></i></div></div>`).join('')}</div>` : `<div class="empty"><b>Nada lançado ainda</b>Toque no + dourado pra lançar seu primeiro gasto.</div>`}</section>
+    <section class="card span-12 tilt"><h2>Últimos gastos <span style="display:flex;gap:12px"><button class="link-btn" data-act="nota">📝 bloco de notas</button><button class="link-btn" data-act="add">+ lançar</button></span></h2>${recent.length ? `<div class="list">${recent.map(expRow).join('')}</div>` : `<div class="empty">Seus gastos aparecem aqui.</div>`}</section>
   </div>`;
 }
 const CAT_ICONS = {
@@ -1309,7 +1541,7 @@ function expenseSheet(exp, presetCard) {
   let sel = exp.cat;
   const pays = [['pix', 'Pix'], ['debito', 'Débito'], ['dinheiro', 'Dinheiro'], ...cards().map((c) => [c.id, c.nome])];
   const presets = [['iFood', 'delivery'], ['Mercado', 'mercado'], ['Almoço', 'alimentacao'], ['Uber', 'transporte'], ['Remédio', 'remedios']];
-  openSheet(`<h3>${isNew ? 'Lançar gasto' : 'Editar gasto'}</h3>
+  openSheet(`<h3 style="display:flex;justify-content:space-between;align-items:center;gap:8px">${isNew ? 'Lançar gasto' : 'Editar gasto'}${isNew ? '<button type="button" class="btn sm ghost" data-act="nota">📝 Vários de uma vez</button>' : ''}</h3>
     <form id="expForm"><label class="money-in"><span>R$</span><input id="eValor" inputmode="decimal" placeholder="0,00" value="${esc(toInput(exp.valor))}" autofocus></label>
     ${isNew ? `<div class="chips" style="margin-bottom:12px">${presets.map(([n, c]) => `<button type="button" class="chip" data-preset="${c}" data-n="${n}">${n}</button>`).join('')}</div>` : ''}
     <label class="field"><span>O que foi</span><input class="in" id="eDesc" maxlength="80" value="${esc(exp.desc)}" placeholder="ex.: mercado da semana"></label>
@@ -1439,6 +1671,8 @@ document.addEventListener('click', (e) => {
   const a = t.dataset.act, id = t.dataset.id;
   if (a === 'pay') togglePay(t.dataset.pid);
   else if (a === 'add') expenseSheet(null, t.dataset.card);
+  else if (a === 'nota') { sfx('tap'); notaSheet(); }
+  else if (a === 'graficos') { location.hash = '#graficos'; }
   else if (a === 'edit-exp') expenseSheet(byId('expenses', id));
   else if (a === 'attack') attack(id);
   else if (a === 'deposit') deposit(id, t.dataset.v ? Number(t.dataset.v) : 0);
