@@ -583,12 +583,13 @@ function gameCard() {
   return `<section class="card span-5 tilt game-card"><div class="game-card-in"><div class="game-ico">🪙</div><div><h2 style="margin:0 0 4px">Chuva de Moedas</h2>
     <div class="small muted">Recorde: <b>${best}</b> · moedas do jogo hoje: <b>${got}/${cap}</b></div></div></div>
     <div class="game-unlock"><span class="${gasto ? 'ok' : ''}">${gasto ? '✓' : '○'} Lançar um gasto hoje: +10 de limite</span><span class="${miss ? 'ok' : ''}">${miss ? '✓' : '○'} Fazer as 3 missões: +15 de limite</span></div>
-    <div style="display:flex;gap:8px"><button class="btn gold" style="flex:1" data-act="game" data-id="chuva">${got >= cap ? 'Jogar pelo recorde' : 'Jogar'}</button><a class="btn ghost" href="#jogos">Todos os jogos (4)</a></div></section>`;
+    <div style="display:flex;gap:8px"><button class="btn gold" style="flex:1" data-act="game" data-id="chuva">${got >= cap ? 'Jogar pelo recorde' : 'Jogar'}</button><a class="btn ghost" href="#jogos">Todos os jogos (5)</a></div></section>`;
 }
 const JOGOS = [
   { k: 'chuva', nome: 'Chuva de Moedas', emoji: '🪙', sub: 'Pegue moedas, fuja dos boletos. Combos e poderes.', unit: 30, cor: 'linear-gradient(135deg,#f5b82e,#c98a10)' },
   { k: 'voo', nome: 'Voo do Cofrinho', emoji: '🐷', sub: 'Toque pra voar entre as dívidas. Quanto longe você vai?', unit: 20, cor: 'linear-gradient(135deg,#f472b6,#9d174d)' },
   { k: 'torre', nome: 'Torre de Moedas', emoji: '🏛️', sub: 'Empilhe moedas bem certinho. Perfeito = bônus.', unit: 12, cor: 'linear-gradient(135deg,#38bdf8,#1d4ed8)' },
+  { k: 'cidade', nome: 'Rolê na Praia', emoji: '🌴', sub: 'Cidade de praia: ande pela orla, entre num carro, faça entregas e fuja dos fiscais. (Prévia)', unit: 40, cor: 'linear-gradient(135deg,#ff8f6b,#ff3d8b 55%,#7c3aed)' },
   { k: 'quebra', nome: 'Quebra-Dívidas', emoji: '🧱', sub: 'Rebata a bolinha e destrua as dívidas, fase por fase.', unit: 30, cor: 'linear-gradient(135deg,#f97316,#b91c1c)' },
 ];
 const gameBest = (k) => (k === 'chuva' ? data.settings.gameBest || 0 : (data.settings.gameBests || {})[k] || 0);
@@ -607,7 +608,7 @@ async function openGame(k = 'chuva') {
   sfx('tap');
   try {
     if (k === 'chuva') { const { playGame } = await import('./game.js'); await playGame({ skin: skinColor(), pele: curPele(), best: gameBest('chuva'), sfx, onEnd: (res) => gameReward('chuva', res.score) }); }
-    else { const { runGame } = await import('./games2.js'); await runGame(k, { best: gameBest(k), sfx, onEnd: (res) => gameReward(k, res.score) }); }
+    else { const { runGame } = await import('./games2.js'); await runGame(k, { best: gameBest(k), skin: skinColor(), pele: curPele(), sfx, onEnd: (res) => gameReward(k, res.score) }); }
     render();
   } catch (e) { console.warn(e); toast('Não deu pra abrir o jogo agora.'); }
 }
