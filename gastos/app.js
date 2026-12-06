@@ -570,6 +570,38 @@ function dailyCard() {
   }).join('')}
   <div class="daily-all"><span>${bonus ? 'Bônus do dia pego. Volta amanhã!' : 'Fez as 3? Bônus +20 XP e +10 moedas'}</span>${bonus ? '<span class="pill green">✓</span>' : `<button class="btn sm gold" data-act="daily-all" ${all ? '' : 'disabled'}>Bônus</button>`}</div></div></section>`;
 }
+// ---------------- minijogo: Chuva de Moedas ----------------
+const gameEarnedToday = () => live('events').filter((e) => e.tipo === 'jogo' && String(e.id).startsWith(`jogo:${today()}:`)).reduce((a, e) => a + evCoins(e), 0);
+const gameRunsToday = () => live('events').filter((e) => e.tipo === 'jogo' && String(e.id).startsWith(`jogo:${today()}:`)).length;
+function gameCap() {
+  const gasto = live('expenses').some((e) => e.data === today() || dstr(new Date(e.createdAt || 0)) === today());
+  const miss = dailyList().every((x) => x.claimed);
+  return { cap: 15 + (gasto ? 10 : 0) + (miss ? 15 : 0), gasto, miss };
+}
+function gameCard() {
+  const { cap, gasto, miss } = gameCap(), got = gameEarnedToday(), best = data.settings.gameBest || 0;
+  return `<section class="card span-5 tilt game-card"><div class="game-card-in"><div class="game-ico">🪙</div><div><h2 style="margin:0 0 4px">Chuva de Moedas</h2>
+    <div class="small muted">Recorde: <b>${best}</b> · moedas do jogo hoje: <b>${got}/${cap}</b></div></div></div>
+    <div class="game-unlock"><span class="${gasto ? 'ok' : ''}">${gasto ? '✓' : '○'} Lançar um gasto hoje: +10 de limite</span><span class="${miss ? 'ok' : ''}">${miss ? '✓' : '○'} Fazer as 3 missões: +15 de limite</span></div>
+    <button class="btn gold block" data-act="game">${got >= cap ? 'Jogar pelo recorde' : 'Jogar e ganhar moedas'}</button></section>`;
+}
+async function openGame() {
+  sfx('tap');
+  try {
+    const { playGame } = await import('./game.js');
+    const r = await playGame({ skin: skinColor(), pele: curPele(), best: data.settings.gameBest || 0, sfx, onEnd: (res) => {
+      const { cap } = gameCap(), got = gameEarnedToday(), can = Math.max(0, cap - got);
+      const ganho = Math.min(can, Math.floor(res.score / 30));
+      if (res.score > (data.settings.gameBest || 0)) { data.settings.gameBest = res.score; data.settings.updatedAt = now(); }
+      if (ganho > 0) addEvent('jogo', 0, { id: `jogo:${today()}:${gameRunsToday() + 1}:${uid()}`, coins: ganho, silent: true });
+      save({ silent: false });
+      if (ganho > 0) return `<div class="g-reward">+${ganho} 🪙 moedas pro app!</div>`;
+      if (can <= 0) return `<div class="g-reward off">Limite de moedas do jogo hoje (${cap}). ${gameCap().gasto ? '' : 'Lance um gasto (+10). '}${gameCap().miss ? '' : 'Faça as 3 missões (+15). '}Pode continuar jogando pelo recorde!</div>`;
+      return `<div class="g-reward off">Faça 30 pontos pra ganhar 1 moeda.</div>`;
+    } });
+    render();
+  } catch (e) { console.warn(e); toast('Não deu pra abrir o jogo agora.'); }
+}
 function chestCard() {
   const c = chestInfo();
   const st = c.opened ? 'open' : c.ready ? 'ready' : 'locked';
@@ -718,6 +750,7 @@ const TOUR = [
   { sel: '.world-side [data-act="chest"]', t: 'Baú da semana', b: 'Uma vez por semana tem um baú com prêmio. Quando brilhar, abra.' },
   { sel: '#tabs [data-act="nota"]', t: 'Bloco de notas 📝', b: 'Escreva os gastos do dia do seu jeito, tipo "almoço 25, uber 18 pix, mercado 120 nubank". Eu entendo valor, categoria e cartão, você confere e lança tudo de uma vez.' },
   { sel: '#tabs [data-tab="graficos"]', t: 'Gráficos 📊', b: 'Pra onde vai seu dinheiro: por categoria, mês a mês, ritmo do mês e como você paga.' },
+  { sel: '.world-side [data-act="game"]', t: 'Minijogo 🎮', b: 'Chuva de Moedas: pegue moedas, fuja dos boletos e faça combos. Ganha moedas de verdade pro app. Lançar gasto e fazer as missões aumenta quanto dá pra ganhar por dia.' },
   { sel: '.world-side [data-act="tutorial"]', t: 'Guia', b: 'Esqueceu algo? Toque aqui e eu te mostro tudo de novo.' },
   { sel: '#fab', t: 'Lançar gasto ➕', b: 'O botão mais importante. Digite o valor, escolha <b>Como pagou</b> (Crédito, Débito, Pix ou Dinheiro). No crédito, toque no <b>cartão</b> que usou e escolha as <b>parcelas</b>. Ele joga cada parcela na fatura certa.' },
   { sel: '#tabs [data-tab="contas"]', t: 'Contas', b: 'Aluguel, luz, internet… tudo que tem data. O app te avisa antes de vencer.' },
@@ -1268,6 +1301,7 @@ function renderQG() {
       </div></section>
     <section class="card span-7 tilt"><h2>Desafios da semana <span class="muted">renova toda segunda</span></h2>${chHtml}</section>
     ${chestCard()}
+    ${gameCard()}
     <section class="card span-7 tilt"><h2>Conquistas <span class="muted">${bd.filter((b) => b.ok).length}/${bd.length}</span></h2><div class="badges">${bd.map((b) => `<div class="badge ${b.ok ? '' : 'locked'}"><div class="medal"><span>${esc(b.s)}</span></div><b>${esc(b.nome)}</b><small>${esc(b.sub)}</small></div>`).join('')}</div></section>
     <section class="card span-5 tilt"><h2>Gastos do mês por categoria <a class="link-btn" href="#graficos">ver gráficos</a></h2>${cs.length ? `<div class="list">${cs.slice(0, 6).map(([id, v]) => `<div><div style="display:flex;justify-content:space-between;font-size:14px;font-weight:600;margin-bottom:4px"><span>${esc(cat(id).nome)}</span><span class="num">${money(v)}</span></div><div class="bar"><i style="width:${(v / csMax * 100).toFixed(1)}%;background:${esc(cat(id).cor)}"></i></div></div>`).join('')}</div>` : `<div class="empty"><b>Nada lançado ainda</b>Toque no + dourado pra lançar seu primeiro gasto.</div>`}</section>
     <section class="card span-12 tilt"><h2>Últimos gastos <span style="display:flex;gap:12px"><button class="link-btn" data-act="nota">📝 bloco de notas</button><button class="link-btn" data-act="add">+ lançar</button></span></h2>${recent.length ? `<div class="list">${recent.map(expRow).join('')}</div>` : `<div class="empty">Seus gastos aparecem aqui.</div>`}</section>
@@ -1672,6 +1706,7 @@ document.addEventListener('click', (e) => {
   if (a === 'pay') togglePay(t.dataset.pid);
   else if (a === 'add') expenseSheet(null, t.dataset.card);
   else if (a === 'nota') { sfx('tap'); notaSheet(); }
+  else if (a === 'game') openGame();
   else if (a === 'graficos') { location.hash = '#graficos'; }
   else if (a === 'edit-exp') expenseSheet(byId('expenses', id));
   else if (a === 'attack') attack(id);
