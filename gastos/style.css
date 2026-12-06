@@ -779,3 +779,6 @@ body.gaming > *:not(.game):not(.toast):not(.float-xp) { visibility: hidden; }
   .dock a .dia { width: 26px; height: 26px; }
   .dock .fab .dia.big { width: 46px; height: 46px; }
 }
+/* v12: jogo 3D — HUD por cima do canvas */
+.game > .g-hud, .game > .g-combo { z-index: 2; }
+.game > .g-start { z-index: 3; }

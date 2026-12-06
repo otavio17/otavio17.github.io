@@ -454,7 +454,7 @@ const CIDADE = {
 export const GAMES = { voo: VOO, torre: TORRE, quebra: QUEBRA, cidade: CIDADE };
 
 export function runGame(key, { best = 0, sfx = () => {}, onEnd = () => '', skin, pele } = {}) {
-  const def = GAMES[key];
+  const def = typeof key === 'object' ? key : GAMES[key];
   return new Promise((resolve) => {
     const root = document.createElement('div'); root.className = 'game';
     root.innerHTML = `<canvas></canvas>
@@ -465,6 +465,7 @@ export function runGame(key, { best = 0, sfx = () => {}, onEnd = () => '', skin,
         <p class="g-best">Seu recorde: <b>${best}</b></p><button class="g-go">Jogar!</button><p class="g-hint">No computador: espaço, setas ou mouse</p></div></div>`;
     document.body.appendChild(root); document.body.classList.add('gaming');
     const cv = root.querySelector('canvas'), ctx = cv.getContext('2d'), $ = (q) => root.querySelector(q);
+    if (def.three) { cv.style.position = 'absolute'; cv.style.inset = '0'; cv.style.zIndex = '1'; }
     let W = innerWidth, H = innerHeight;
     const dpr = Math.min(2, devicePixelRatio || 1);
     const size = () => { W = innerWidth; H = innerHeight; cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + 'px'; cv.style.height = H + 'px'; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); };
@@ -475,7 +476,7 @@ export function runGame(key, { best = 0, sfx = () => {}, onEnd = () => '', skin,
     const showCombo = () => { const el = $('.g-combo'); el.innerHTML = combo >= 3 ? `<b>${combo}</b> combo${combo >= 5 ? ` <span>x${mul()}</span>` : ''}` : ''; };
     const mul = () => (combo >= 25 ? 4 : combo >= 15 ? 3 : combo >= 5 ? 2 : 1);
     const api = {
-      get W() { return W; }, get H() { return H; }, stars, sfx, skin, pele, get keys() { return keys; },
+      get W() { return W; }, get H() { return H; }, stars, sfx, skin, pele, root, get keys() { return keys; },
       add(p, x, y, col = '#fff') { const v = p * mul(); score += v; $('.g-score b').textContent = score; if (x != null) floats.push({ x, y, txt: '+' + v, col, life: 0.8 }); },
       combo() { combo++; comboT = 2.2; maxCombo = Math.max(maxCombo, combo); if ([5, 15, 25].includes(combo)) { api.floatBig(`COMBO x${mul()}!`, '#ff9f43'); flash = 0.2; } showCombo(); },
       burst(x, y, col, n = 12, sp = 240) { for (let i = 0; i < n; i++) { const a = rnd(0, 7), v = rnd(sp * 0.3, sp); parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 60, life: rnd(0.4, 0.8), col, r: rnd(2, 4.5) }); } },
@@ -488,6 +489,7 @@ export function runGame(key, { best = 0, sfx = () => {}, onEnd = () => '', skin,
     function start() {
       root.querySelectorAll('.g-start').forEach((e) => e.remove());
       score = 0; combo = 0; maxCombo = 0; parts = []; floats = []; over = false; $('.g-score b').textContent = '0'; showCombo();
+      if (game?.destroy) game.destroy();
       game = def.make(api); hearts(key === 'quebra' ? 3 : def.lives || null); running = true; sfx('tap');
     }
     function end() {
@@ -540,7 +542,7 @@ export function runGame(key, { best = 0, sfx = () => {}, onEnd = () => '', skin,
     }
     raf = requestAnimationFrame(frame);
     function quit() {
-      cancelAnimationFrame(raf); removeEventListener('keydown', kd); removeEventListener('keyup', ku); removeEventListener('resize', size);
+      cancelAnimationFrame(raf); if (game?.destroy) game.destroy(); removeEventListener('keydown', kd); removeEventListener('keyup', ku); removeEventListener('resize', size);
       document.body.classList.remove('gaming'); root.remove(); resolve({ best });
     }
     $('.g-x').addEventListener('click', quit);
