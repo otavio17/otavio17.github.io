@@ -583,24 +583,43 @@ function gameCard() {
   return `<section class="card span-5 tilt game-card"><div class="game-card-in"><div class="game-ico">🪙</div><div><h2 style="margin:0 0 4px">Chuva de Moedas</h2>
     <div class="small muted">Recorde: <b>${best}</b> · moedas do jogo hoje: <b>${got}/${cap}</b></div></div></div>
     <div class="game-unlock"><span class="${gasto ? 'ok' : ''}">${gasto ? '✓' : '○'} Lançar um gasto hoje: +10 de limite</span><span class="${miss ? 'ok' : ''}">${miss ? '✓' : '○'} Fazer as 3 missões: +15 de limite</span></div>
-    <button class="btn gold block" data-act="game">${got >= cap ? 'Jogar pelo recorde' : 'Jogar e ganhar moedas'}</button></section>`;
+    <div style="display:flex;gap:8px"><button class="btn gold" style="flex:1" data-act="game" data-id="chuva">${got >= cap ? 'Jogar pelo recorde' : 'Jogar'}</button><a class="btn ghost" href="#jogos">Todos os jogos (4)</a></div></section>`;
 }
-async function openGame() {
+const JOGOS = [
+  { k: 'chuva', nome: 'Chuva de Moedas', emoji: '🪙', sub: 'Pegue moedas, fuja dos boletos. Combos e poderes.', unit: 30, cor: 'linear-gradient(135deg,#f5b82e,#c98a10)' },
+  { k: 'voo', nome: 'Voo do Cofrinho', emoji: '🐷', sub: 'Toque pra voar entre as dívidas. Quanto longe você vai?', unit: 20, cor: 'linear-gradient(135deg,#f472b6,#9d174d)' },
+  { k: 'torre', nome: 'Torre de Moedas', emoji: '🏛️', sub: 'Empilhe moedas bem certinho. Perfeito = bônus.', unit: 12, cor: 'linear-gradient(135deg,#38bdf8,#1d4ed8)' },
+  { k: 'quebra', nome: 'Quebra-Dívidas', emoji: '🧱', sub: 'Rebata a bolinha e destrua as dívidas, fase por fase.', unit: 30, cor: 'linear-gradient(135deg,#f97316,#b91c1c)' },
+];
+const gameBest = (k) => (k === 'chuva' ? data.settings.gameBest || 0 : (data.settings.gameBests || {})[k] || 0);
+function setGameBest(k, v) { if (v <= gameBest(k)) return; if (k === 'chuva') data.settings.gameBest = v; else data.settings.gameBests = { ...(data.settings.gameBests || {}), [k]: v }; data.settings.updatedAt = now(); }
+function gameReward(k, score) {
+  const jg = JOGOS.find((j) => j.k === k), { cap } = gameCap(), got = gameEarnedToday(), can = Math.max(0, cap - got);
+  const ganho = Math.min(can, Math.floor(score / jg.unit));
+  setGameBest(k, score);
+  if (ganho > 0) addEvent('jogo', 0, { id: `jogo:${today()}:${k}:${uid()}`, coins: ganho, silent: true });
+  save();
+  if (ganho > 0) return `<div class="g-reward">+${ganho} 🪙 moedas pro app!</div>`;
+  if (can <= 0) { const c = gameCap(); return `<div class="g-reward off">Limite de moedas dos jogos hoje (${c.cap}). ${c.gasto ? '' : 'Lance um gasto (+10). '}${c.miss ? '' : 'Faça as 3 missões (+15). '}Pode continuar jogando pelo recorde!</div>`; }
+  return `<div class="g-reward off">Faça ${jg.unit} pontos pra ganhar 1 moeda.</div>`;
+}
+async function openGame(k = 'chuva') {
   sfx('tap');
   try {
-    const { playGame } = await import('./game.js');
-    const r = await playGame({ skin: skinColor(), pele: curPele(), best: data.settings.gameBest || 0, sfx, onEnd: (res) => {
-      const { cap } = gameCap(), got = gameEarnedToday(), can = Math.max(0, cap - got);
-      const ganho = Math.min(can, Math.floor(res.score / 30));
-      if (res.score > (data.settings.gameBest || 0)) { data.settings.gameBest = res.score; data.settings.updatedAt = now(); }
-      if (ganho > 0) addEvent('jogo', 0, { id: `jogo:${today()}:${gameRunsToday() + 1}:${uid()}`, coins: ganho, silent: true });
-      save({ silent: false });
-      if (ganho > 0) return `<div class="g-reward">+${ganho} 🪙 moedas pro app!</div>`;
-      if (can <= 0) return `<div class="g-reward off">Limite de moedas do jogo hoje (${cap}). ${gameCap().gasto ? '' : 'Lance um gasto (+10). '}${gameCap().miss ? '' : 'Faça as 3 missões (+15). '}Pode continuar jogando pelo recorde!</div>`;
-      return `<div class="g-reward off">Faça 30 pontos pra ganhar 1 moeda.</div>`;
-    } });
+    if (k === 'chuva') { const { playGame } = await import('./game.js'); await playGame({ skin: skinColor(), pele: curPele(), best: gameBest('chuva'), sfx, onEnd: (res) => gameReward('chuva', res.score) }); }
+    else { const { runGame } = await import('./games2.js'); await runGame(k, { best: gameBest(k), sfx, onEnd: (res) => gameReward(k, res.score) }); }
     render();
   } catch (e) { console.warn(e); toast('Não deu pra abrir o jogo agora.'); }
+}
+function renderJogos() {
+  const { cap, gasto, miss } = gameCap(), got = gameEarnedToday();
+  return `<div class="view">
+    ${sectionHead('Jogos', 'Jogue quanto quiser. As moedas que você ganha aqui valem na Loja.', '')}
+    <section class="card span-12 tilt"><div class="jg-cap"><div><div class="small muted">Moedas dos jogos hoje</div><b class="num">${got} / ${cap} 🪙</b></div>
+      <div class="bar" style="flex:1;min-width:140px"><i style="width:${Math.min(100, got / cap * 100)}%;background:var(--gold)"></i></div></div>
+      <div class="game-unlock" style="margin:10px 0 0"><span class="${gasto ? 'ok' : ''}">${gasto ? '✓' : '○'} Lançar um gasto hoje: +10 de limite</span><span class="${miss ? 'ok' : ''}">${miss ? '✓' : '○'} Fazer as 3 missões: +15 de limite</span></div></section>
+    <section class="span-12"><div class="jg-grid">${JOGOS.map((j) => `<button class="jg" data-act="game" data-id="${j.k}" style="--jg:${j.cor}"><span class="jg-art"><span style="transform:rotate(-45deg);font-size:36px">${j.emoji}</span></span><span class="jg-txt"><b>${j.nome}</b><span>${j.sub}</span><span class="jg-rec">🏆 Recorde: <b>${gameBest(j.k)}</b> · ${j.unit} pts = 1 🪙</span></span><span class="jg-play">Jogar</span></button>`).join('')}</div></section>
+  </div>`;
 }
 function chestCard() {
   const c = chestInfo();
@@ -750,7 +769,7 @@ const TOUR = [
   { sel: '.world-side [data-act="chest"]', t: 'Baú da semana', b: 'Uma vez por semana tem um baú com prêmio. Quando brilhar, abra.' },
   { sel: '#tabs [data-act="nota"]', t: 'Bloco de notas 📝', b: 'Escreva os gastos do dia do seu jeito, tipo "almoço 25, uber 18 pix, mercado 120 nubank". Eu entendo valor, categoria e cartão, você confere e lança tudo de uma vez.' },
   { sel: '#tabs [data-tab="graficos"]', t: 'Gráficos 📊', b: 'Pra onde vai seu dinheiro: por categoria, mês a mês, ritmo do mês e como você paga.' },
-  { sel: '.world-side [data-act="game"]', t: 'Minijogo 🎮', b: 'Chuva de Moedas: pegue moedas, fuja dos boletos e faça combos. Ganha moedas de verdade pro app. Lançar gasto e fazer as missões aumenta quanto dá pra ganhar por dia.' },
+  { sel: '#tabs [data-tab="jogos"]', t: 'Jogos 🎮', b: '4 minijogos: Chuva de Moedas, Voo do Cofrinho, Torre de Moedas e Quebra-Dívidas. Ganham moedas de verdade pro app. Lançar gasto e fazer as missões aumenta quanto dá pra ganhar por dia.' },
   { sel: '.world-side [data-act="tutorial"]', t: 'Guia', b: 'Esqueceu algo? Toque aqui e eu te mostro tudo de novo.' },
   { sel: '#fab', t: 'Lançar gasto ➕', b: 'O botão mais importante. Digite o valor, escolha <b>Como pagou</b> (Crédito, Débito, Pix ou Dinheiro). No crédito, toque no <b>cartão</b> que usou e escolha as <b>parcelas</b>. Ele joga cada parcela na fatura certa.' },
   { sel: '#tabs [data-tab="contas"]', t: 'Contas', b: 'Aluguel, luz, internet… tudo que tem data. O app te avisa antes de vencer.' },
@@ -1079,7 +1098,9 @@ const expsOf = (ym) => live('expenses').filter((e) => ymOf(e.data) === ym);
 function chartTipInit() {
   if ($('#vizTip')) return;
   const tip = document.createElement('div'); tip.id = 'vizTip'; tip.className = 'viz-tip'; tip.hidden = true; document.body.appendChild(tip);
-  const show = (e) => { const t = e.target.closest?.('[data-tip]'); if (!t) { tip.hidden = true; return; } tip.innerHTML = t.dataset.tip; tip.hidden = false; const x = (e.touches?.[0] || e).clientX, y = (e.touches?.[0] || e).clientY; tip.style.left = Math.min(innerWidth - tip.offsetWidth - 8, Math.max(8, x - tip.offsetWidth / 2)) + 'px'; tip.style.top = Math.max(8, y - tip.offsetHeight - 14) + 'px'; };
+  let lastT = null, pend = null;
+  const show = (e) => { if (pend) { pend = e; return; } pend = e; requestAnimationFrame(() => { const ev = pend; pend = null; place(ev); }); };
+  const place = (e) => { const t = e.target.closest?.('[data-tip]'); if (!t) { if (!tip.hidden) tip.hidden = true; lastT = null; return; } if (t !== lastT) { tip.innerHTML = t.dataset.tip; lastT = t; } tip.hidden = false; const x = (e.touches?.[0] || e).clientX, y = (e.touches?.[0] || e).clientY; tip.style.left = Math.min(innerWidth - tip.offsetWidth - 8, Math.max(8, x - tip.offsetWidth / 2)) + 'px'; tip.style.top = Math.max(8, y - tip.offsetHeight - 14) + 'px'; };
   document.addEventListener('pointermove', show); document.addEventListener('pointerdown', show);
   addEventListener('scroll', () => { tip.hidden = true; }, { passive: true });
 }
@@ -1203,7 +1224,7 @@ function levelUp(n) {
 }
 
 // ---------------- render ----------------
-const views = { graficos: renderGraficos, qg: renderQG, contas: renderContas, cartoes: renderCartoes, chefoes: renderChefoes, sonhos: renderSonhos, entradas: renderEntradas };
+const views = { jogos: renderJogos, graficos: renderGraficos, qg: renderQG, contas: renderContas, cartoes: renderCartoes, chefoes: renderChefoes, sonhos: renderSonhos, entradas: renderEntradas };
 let tab = 'qg';
 let calYm = ymOf(today()), calSel = null;
 const seenBadges = new Set(JSON.parse(localStorage.getItem(LS_SEEN) || '[]'));
@@ -1476,13 +1497,7 @@ function renderEntradas() {
     </section>
   </div>`;
 }
-function bindTilt() {
-  if (!matchMedia('(hover: hover) and (pointer: fine)').matches || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  $$('.tilt').forEach((el) => {
-    el.addEventListener('pointermove', (e) => { const r = el.getBoundingClientRect(); const x = (e.clientX - r.left) / r.width - .5, y = (e.clientY - r.top) / r.height - .5; el.style.transform = `perspective(900px) rotateX(${-y * 3}deg) rotateY(${x * 4}deg) translateY(-2px)`; el.style.boxShadow = '0 18px 40px rgba(21,24,38,.1)'; });
-    el.addEventListener('pointerleave', () => { el.style.transform = ''; el.style.boxShadow = ''; });
-  });
-}
+function bindTilt() { /* efeito 3D nos cards removido: pesava muito ao mexer o mouse */ }
 
 // ---------------- folhas / formulários ----------------
 function openSheet(html, onMount) {
@@ -1706,7 +1721,7 @@ document.addEventListener('click', (e) => {
   if (a === 'pay') togglePay(t.dataset.pid);
   else if (a === 'add') expenseSheet(null, t.dataset.card);
   else if (a === 'nota') { sfx('tap'); notaSheet(); }
-  else if (a === 'game') openGame();
+  else if (a === 'game') { if (id) openGame(id); else location.hash = '#jogos'; }
   else if (a === 'graficos') { location.hash = '#graficos'; }
   else if (a === 'edit-exp') expenseSheet(byId('expenses', id));
   else if (a === 'attack') attack(id);

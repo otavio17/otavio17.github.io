@@ -394,10 +394,11 @@ export function createWorld(container, { onPick } = {}) {
     while (o && !o.userData.tab) o = o.parent;
     return o || null;
   }
+  let hoverEv = null, hoverT = 0;
   canvas.addEventListener('pointermove', (ev) => {
     const r = canvas.getBoundingClientRect();
     parX = ((ev.clientX - r.left) / r.width - 0.5); parY = ((ev.clientY - r.top) / r.height - 0.5);
-    if (ev.pointerType === 'mouse') { hovered = pickAt(ev); canvas.style.cursor = hovered ? 'pointer' : 'grab'; }
+    if (ev.pointerType === 'mouse' && !downAt) hoverEv = ev; // o raycast roda no máximo 1x a cada ~80ms, dentro do frame
   });
   canvas.addEventListener('pointerleave', () => { hovered = null; parX = parY = 0; });
   let downAt = null;
@@ -439,8 +440,9 @@ export function createWorld(container, { onPick } = {}) {
   function frame() {
     if (!running) return;
     requestAnimationFrame(frame);
-    if (!visible) return;
+    if (!visible || document.body.classList.contains('gaming') || document.hidden) return;
     const t = clock.getElapsedTime();
+    if (hoverEv && performance.now() - hoverT > 80) { hoverT = performance.now(); hovered = pickAt(hoverEv); canvas.style.cursor = hovered ? 'pointer' : 'grab'; hoverEv = null; }
     if (targetRot !== null) {
       island.rotation.y += (targetRot - island.rotation.y) * 0.06;
       if (Math.abs(targetRot - island.rotation.y) < 0.001) targetRot = null;
