@@ -586,7 +586,7 @@ function gameCard() {
     <div style="display:flex;gap:8px"><button class="btn gold" style="flex:1" data-act="game" data-id="chuva">${got >= cap ? 'Jogar pelo recorde' : 'Jogar'}</button><a class="btn ghost" href="#jogos">Todos os jogos (7)</a></div></section>`;
 }
 const JOGOS = [
-  { k: 'praia3d', nome: 'Rolê na Praia 3D', emoji: '🌴', sub: 'NOVO! Cidade de praia em 3D no pôr do sol: ande, dirija, faça entregas e fuja dos fiscais.', unit: 40, cor: 'linear-gradient(135deg,#ffb347,#ff3d8b 55%,#5b21b6)' },
+  { k: 'praia3d', nome: 'Rolê na Praia 3D', emoji: '🌴', sub: 'Cidade de praia em 3D: ande, dirija, faça entregas, fuja dos fiscais ou resolva no soco 👊.', unit: 40, cor: 'linear-gradient(135deg,#ffb347,#ff3d8b 55%,#5b21b6)' },
   { k: 'cobra', nome: 'Cobrinha da Grana', emoji: '🐍', sub: 'NOVO! Pegue moedas e cresça sem bater. Fica cada vez mais rápida.', unit: 30, cor: 'linear-gradient(135deg,#4ade80,#15803d)' },
   { k: 'chuva', nome: 'Chuva de Moedas', emoji: '🪙', sub: 'Pegue moedas, fuja dos boletos. Combos e poderes.', unit: 30, cor: 'linear-gradient(135deg,#f5b82e,#c98a10)' },
   { k: 'voo', nome: 'Voo do Cofrinho', emoji: '🐷', sub: 'Toque pra voar entre as dívidas. Quanto longe você vai?', unit: 20, cor: 'linear-gradient(135deg,#f472b6,#9d174d)' },
@@ -610,7 +610,10 @@ async function openGame(k = 'chuva') {
   sfx('tap');
   try {
     if (k === 'chuva') { const { playGame } = await import('./game.js'); await playGame({ skin: skinColor(), pele: curPele(), best: gameBest('chuva'), sfx, onEnd: (res) => gameReward('chuva', res.score) }); }
-    else if (k === 'praia3d') { toast('Carregando a cidade 3D…'); const [{ runGame }, m] = await Promise.all([import('./games2.js'), import('./game3d.js')]); await m.preload(); await runGame(m.PRAIA3D, { best: gameBest(k), skin: skinColor(), pele: curPele(), sfx, onEnd: (res) => gameReward(k, res.score) }); }
+    else if (k === 'praia3d') {
+      const ld = document.createElement('div'); ld.className = 'g-load'; ld.innerHTML = '<div class="g-load-box"><div class="g-load-ico">🌴</div><b>Carregando a cidade 3D…</b><div class="g-load-bar"><i></i></div><span>0%</span><small>Na primeira vez demora um pouco mais (gráfico caprichado).</small></div>'; document.body.appendChild(ld);
+      let runGame, m;
+      try { [{ runGame }, m] = await Promise.all([import('./games2.js'), import('./game3d.js')]); await m.preload((f) => { ld.querySelector('i').style.width = Math.round(f * 100) + '%'; ld.querySelector('span').textContent = Math.round(f * 100) + '%'; }); await new Promise((r) => setTimeout(r, 60)); } finally { setTimeout(() => ld.remove(), 400); } await runGame(m.PRAIA3D, { best: gameBest(k), skin: skinColor(), pele: curPele(), sfx, onEnd: (res) => gameReward(k, res.score) }); }
     else { const { runGame } = await import('./games2.js'); await runGame(k, { best: gameBest(k), skin: skinColor(), pele: curPele(), sfx, onEnd: (res) => gameReward(k, res.score) }); }
     render();
   } catch (e) { console.warn(e); toast('Não deu pra abrir o jogo agora.'); }

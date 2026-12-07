@@ -617,12 +617,13 @@ export function runGame(key, { best = 0, sfx = () => {}, onEnd = () => '', skin,
     const up = (e) => { if (game?.pointer) game.pointer(e.clientX, e.clientY, false); };
     cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up); cv.addEventListener('pointerleave', up);
     const kd = (e) => {
-      keys[e.key] = true;
+      keys[e.key] = true; keys[e.code] = true;
       if (e.key === 'Escape') return quit();
       if (running && game?.key) game.key(e.key);
       if (e.key === ' ' || e.key === 'Enter' || e.key === 'ArrowUp') { e.preventDefault(); if (running) press(); else { const b = root.querySelector('.g-go'); b && b.click(); } }
     };
-    const ku = (e) => { keys[e.key] = false; };
+    const ku = (e) => { keys[e.key] = false; keys[e.code] = false; if (e.key.length === 1) { keys[e.key.toLowerCase()] = false; keys[e.key.toUpperCase()] = false; } };
+    const blurK = () => { for (const k in keys) keys[k] = false; }; addEventListener('blur', blurK);
     addEventListener('keydown', kd); addEventListener('keyup', ku); addEventListener('resize', size);
     let raf;
     function frame(now) {
@@ -647,7 +648,7 @@ export function runGame(key, { best = 0, sfx = () => {}, onEnd = () => '', skin,
     }
     raf = requestAnimationFrame(frame);
     function quit() {
-      cancelAnimationFrame(raf); if (game?.destroy) game.destroy(); removeEventListener('keydown', kd); removeEventListener('keyup', ku); removeEventListener('resize', size);
+      cancelAnimationFrame(raf); if (game?.destroy) game.destroy(); removeEventListener('blur', blurK); removeEventListener('keydown', kd); removeEventListener('keyup', ku); removeEventListener('resize', size);
       document.body.classList.remove('gaming'); root.remove(); resolve({ best });
     }
     $('.g-x').addEventListener('click', quit);

@@ -782,3 +782,13 @@ body.gaming > *:not(.game):not(.toast):not(.float-xp) { visibility: hidden; }
 /* v12: jogo 3D — HUD por cima do canvas */
 .game > .g-hud, .game > .g-combo { z-index: 2; }
 .game > .g-start { z-index: 3; }
+
+/* v13: tela de carregamento do jogo 3D */
+.g-load { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; background: linear-gradient(180deg,#2b1a4a,#ff7a59 70%,#ffc27a); color: #fff; font-family: var(--font); }
+.g-load-box { text-align: center; display: grid; gap: 10px; justify-items: center; padding: 24px; }
+.g-load-ico { font-size: 64px; animation: gLoad 1.2s ease-in-out infinite alternate; }
+@keyframes gLoad { to { transform: translateY(-10px) rotate(6deg); } }
+.g-load-box b { font-family: 'Baloo 2', var(--font); font-size: 22px; }
+.g-load-bar { width: min(280px, 70vw); height: 12px; border-radius: 99px; background: rgba(0,0,0,.3); overflow: hidden; }
+.g-load-bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg,#ffd84d,#fff); border-radius: 99px; transition: width .2s; }
+.g-load-box small { opacity: .85; max-width: 260px; }
