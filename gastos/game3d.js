@@ -5,6 +5,7 @@
 import * as THREE from './vendor/three.module.min.js';
 import { GLTFLoader } from './vendor/GLTFLoader.js';
 import * as SkeletonUtils from './vendor/SkeletonUtils.js';
+import { mergeGeometries } from './vendor/BufferGeometryUtils.js';
 import { Sky } from './vendor/Sky.js';
 import { EffectComposer } from './vendor/EffectComposer.js';
 import { RenderPass } from './vendor/RenderPass.js';
@@ -37,18 +38,25 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
 const angDiff = (a, b) => { let d = a - b; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return d; };
 
+export const VER = 'v21';
+const coarse = () => matchMedia('(pointer: coarse)').matches;
+const savedQ = () => { let q = +(localStorage.getItem('grana.g3.q') ?? (coarse() ? 1 : 2)); return [0, 1, 2].includes(q) ? q : 1; };
+const CAR = ['./models/carro.glb', 11778688];
 const ASSETS = { homem: ['./models/homem.glb', 2930032], fiscal: ['./models/fiscal.glb', 2160468], water: ['./models/water.jpg', 248813] };
 let LOADED = null;
 export async function preload(onProgress = () => {}) {
-  if (LOADED) return LOADED;
+  const wantCar = savedQ() === 2;
+  if (LOADED && (LOADED.car || !wantCar)) return LOADED;
+  if (wantCar) ASSETS.car = CAR;
   const got = {}, total = Object.values(ASSETS).reduce((a, b) => a + b[1], 0);
   const prog = (k) => (ev) => { got[k] = Math.min(ASSETS[k][1], ev.loaded || 0); onProgress(Object.values(got).reduce((a, b) => a + b, 0) / total); };
   const url = (k) => new URL(ASSETS[k][0], import.meta.url).href;
   const gl = new GLTFLoader();
   const load = (k) => new Promise((res, rej) => gl.load(url(k), res, prog(k), rej));
   const [homem, fiscal, water] = await Promise.all([load('homem'), load('fiscal'), new Promise((res, rej) => new THREE.TextureLoader().load(url('water'), (t) => { got.water = ASSETS.water[1]; res(t); }, undefined, rej))]);
+  let car = null; if (wantCar) { try { car = await load('car'); } catch (er) { console.warn('carro', er); } }
   onProgress(1);
-  LOADED = { homem, fiscal, water };
+  LOADED = { homem, fiscal, water, car };
   return LOADED;
 }
 
@@ -136,7 +144,7 @@ export const PRAIA3D = {
     scene.add(dl, dl.target);
 
     // qualidade
-    let Q = +(localStorage.getItem('grana.g3.q') ?? (mobile ? 1 : 2)); if (![0, 1, 2].includes(Q)) Q = 1;
+    let Q = savedQ();
     const QN = ['Leve', 'Médio', 'Alto'];
     let composer = null, bloom = null, grade = null, gtao = null, water = null;
     const applyQ = () => {
@@ -297,8 +305,34 @@ export const PRAIA3D = {
     const lightM = new THREE.MeshStandardMaterial({ color: '#fff7d0', emissive: '#fff0c0', emissiveIntensity: 5 });
     const tailM = new THREE.MeshStandardMaterial({ color: '#ff2030', emissive: '#ff1020', emissiveIntensity: 3.5 });
     const darkM = new THREE.MeshStandardMaterial({ color: '#17181d', roughness: 0.7 });
+    // carro realista (modelo "Car Concept", CC-BY 4.0, Eric Chadwick / Darmstadt Graphics Group; logos removidos): só no modo Alto, nos carros perto do começo
+    let carTpl = null, premium = 0;
+    if (A.car) {
+      try {
+        const src = A.car.scene; src.updateMatrixWorld(true); const by = new Map();
+        src.traverse((o) => {
+          if (!o.isMesh || /^Interior(Pedal|Floormat|Cage|RearHatch|Steering(Emblem|Handle))|^Engine|WipersBase|BrakePad/.test(o.name || '')) return;
+          const m = [].concat(o.material)[0], g0 = o.geometry.clone().applyMatrix4(o.matrixWorld), g2 = new THREE.BufferGeometry();
+          if (!g0.attributes.normal) g0.computeVertexNormals();
+          g2.setAttribute('position', g0.attributes.position); g2.setAttribute('normal', g0.attributes.normal); g2.setAttribute('uv', g0.attributes.uv || new THREE.BufferAttribute(new Float32Array(g0.attributes.position.count * 2), 2)); g2.setIndex(g0.index);
+          if (!by.has(m)) by.set(m, []); by.get(m).push(g2);
+        });
+        carTpl = [...by].map(([m, gs]) => ({ m, g: mergeGeometries(gs) })).filter((p) => p.g);
+      } catch (er) { console.warn('carro tpl', er); carTpl = null; }
+    }
+    const glassT = new THREE.MeshPhysicalMaterial({ color: '#1a2633', roughness: 0.04, metalness: 0.85, transparent: true, opacity: 0.42, envMapIntensity: 2.2 });
+    const plateM = new THREE.MeshStandardMaterial({ color: '#e9e9e9', roughness: 0.6 });
     function makeCar(color, cop) {
       const g = new THREE.Group();
+      if (carTpl && !cop && premium < 5) {
+        premium++;
+        const p1 = new THREE.MeshPhysicalMaterial({ color, roughness: 0.3, metalness: 0.6, clearcoat: 1, clearcoatRoughness: 0.06, envMapIntensity: 1.6 }), p2 = new THREE.MeshPhysicalMaterial({ color: '#15171c', roughness: 0.35, metalness: 0.5, clearcoat: 0.6, envMapIntensity: 1.3 });
+        for (const { m, g: geo } of carTpl) {
+          const n = m.name || '', mat = n.startsWith('Paint 1') ? p1 : n.startsWith('Paint 2') ? p2 : n === 'Glass' ? glassT : n === 'License' ? plateM : m;
+          const mesh = new THREE.Mesh(geo, mat); mesh.castShadow = /^Paint|^Tire|^Mechanical|^Panel/.test(n); mesh.receiveShadow = n.startsWith('Paint'); if (mat === glassT) mesh.renderOrder = 2; g.add(mesh);
+        }
+        scene.add(g); return g;
+      }
       const paint = new THREE.MeshPhysicalMaterial({ color, roughness: 0.32, metalness: 0.55, clearcoat: 1, clearcoatRoughness: 0.08, envMapIntensity: 1.5 });
       g.add(new THREE.Mesh(bodyG, paint), new THREE.Mesh(cabG, glassM), new THREE.Mesh(roofG, paint));
       const under = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.2, 4.2), darkM); under.position.y = 0.38; g.add(under);
@@ -718,6 +752,7 @@ export const PRAIA3D = {
         ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(11,21,48,.7)'; ctx.beginPath(); ctx.roundRect(W / 2 - 150, 92, 300, 34, 17); ctx.fill();
         ctx.fillStyle = s.time < 10 ? '#ff6b6b' : '#fff'; ctx.font = '800 15px Inter, system-ui';
         ctx.fillText(`⏱ ${Math.ceil(s.time)}s   ${s.has ? '🏠 Entregar' : '📦 Buscar'} ${Math.round(dist2)}m   ✅ ${s.dels}   👊 ${s.kos}`, W / 2, 114);
+        ctx.textAlign = 'left'; ctx.fillStyle = 'rgba(255,255,255,.75)'; ctx.font = '700 11px Inter, system-ui'; ctx.fillText(`${VER} · gráfico ${QN[Q]}${A.car ? ' · carros HD' : ''}`, 16, 84); ctx.textAlign = 'center';
         s.btns = [];
         const btn = (x, y, w, h, txt, gold, fn, fs = 15) => { s.btns.push({ x, y, w, h, fn }); ctx.fillStyle = gold ? '#f5b82e' : 'rgba(11,21,48,.62)'; ctx.beginPath(); ctx.roundRect(x, y, w, h, Math.min(18, h / 2)); ctx.fill(); ctx.strokeStyle = 'rgba(255,255,255,.28)'; ctx.lineWidth = 1.5; ctx.stroke(); ctx.fillStyle = gold ? '#3a2600' : '#fff'; ctx.font = `900 ${fs}px Baloo 2, system-ui`; ctx.fillText(txt, x + w / 2, y + h / 2 + fs * 0.36); };
         btn(W - 128, 138, 114, 38, '🎥 ' + CAMS[s.camMode], false, nextCam);

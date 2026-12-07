@@ -611,7 +611,7 @@ async function openGame(k = 'chuva') {
   try {
     if (k === 'chuva') { const { playGame } = await import('./game.js'); await playGame({ skin: skinColor(), pele: curPele(), best: gameBest('chuva'), sfx, onEnd: (res) => gameReward('chuva', res.score) }); }
     else if (k === 'praia3d') {
-      const ld = document.createElement('div'); ld.className = 'g-load'; ld.innerHTML = '<div class="g-load-box"><div class="g-load-ico">🌴</div><b>Carregando a cidade 3D…</b><div class="g-load-bar"><i></i></div><span>0%</span><small>Na primeira vez demora um pouco mais (gráfico caprichado).</small></div>'; document.body.appendChild(ld);
+      const ld = document.createElement('div'); ld.className = 'g-load'; ld.innerHTML = '<div class="g-load-box"><div class="g-load-ico">🌴</div><b>Carregando a cidade 3D…</b><div class="g-load-bar"><i></i></div><span>0%</span><small>Na primeira vez demora mais (no gráfico Alto baixa uns 17 MB).</small></div>'; document.body.appendChild(ld);
       let runGame, m;
       try { [{ runGame }, m] = await Promise.all([import('./games2.js'), import('./game3d.js')]); await m.preload((f) => { ld.querySelector('i').style.width = Math.round(f * 100) + '%'; ld.querySelector('span').textContent = Math.round(f * 100) + '%'; }); await new Promise((r) => setTimeout(r, 60)); } finally { setTimeout(() => ld.remove(), 400); } await runGame(m.PRAIA3D, { best: gameBest(k), skin: skinColor(), pele: curPele(), sfx, onEnd: (res) => gameReward(k, res.score) }); }
     else { const { runGame } = await import('./games2.js'); await runGame(k, { best: gameBest(k), skin: skinColor(), pele: curPele(), sfx, onEnd: (res) => gameReward(k, res.score) }); }
