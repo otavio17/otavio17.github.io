@@ -10,6 +10,27 @@ import { EffectComposer } from './vendor/EffectComposer.js';
 import { RenderPass } from './vendor/RenderPass.js';
 import { UnrealBloomPass } from './vendor/UnrealBloomPass.js';
 import { OutputPass } from './vendor/OutputPass.js';
+import { ShaderPass } from './vendor/ShaderPass.js';
+import { GTAOPass } from './vendor/GTAOPass.js';
+import { Water } from './vendor/Water.js';
+
+// acabamento de cinema (modo Alto): nitidez, contraste, saturação e tons quentes na luz / azulados na sombra
+const GradeShader = {
+  uniforms: { tDiffuse: { value: null }, px: { value: new THREE.Vector2(1 / 1280, 1 / 720) } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `uniform sampler2D tDiffuse; uniform vec2 px; varying vec2 vUv;
+    void main(){
+      vec3 c = texture2D(tDiffuse, vUv).rgb;
+      vec3 b = (texture2D(tDiffuse, vUv + vec2(px.x, 0.0)).rgb + texture2D(tDiffuse, vUv - vec2(px.x, 0.0)).rgb + texture2D(tDiffuse, vUv + vec2(0.0, px.y)).rgb + texture2D(tDiffuse, vUv - vec2(0.0, px.y)).rgb) * 0.25;
+      c = max(c + (c - b) * 0.45, 0.0);
+      float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+      c = mix(vec3(l), c, 1.14);
+      c = mix(c, c * vec3(0.93, 1.0, 1.1), (1.0 - smoothstep(0.0, 0.35, l)) * 0.5);
+      c = mix(c, c * vec3(1.07, 1.0, 0.92), smoothstep(0.35, 1.2, l) * 0.6);
+      c = (c - 0.18) * 1.07 + 0.18;
+      gl_FragColor = vec4(max(c, 0.0), 1.0);
+    }`,
+};
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -117,15 +138,16 @@ export const PRAIA3D = {
     // qualidade
     let Q = +(localStorage.getItem('grana.g3.q') ?? (mobile ? 1 : 2)); if (![0, 1, 2].includes(Q)) Q = 1;
     const QN = ['Leve', 'Médio', 'Alto'];
-    let composer = null, bloom = null;
+    let composer = null, bloom = null, grade = null, gtao = null, water = null;
     const applyQ = () => {
       const pr = Math.min(devicePixelRatio || 1, [1, 1.5, 2][Q]);
       renderer.setPixelRatio(pr); renderer.setSize(api.W, api.H);
       renderer.shadowMap.enabled = Q > 0; dl.castShadow = Q > 0; dl.shadow.mapSize.set(Q === 2 ? 2048 : 1024, Q === 2 ? 2048 : 1024); if (dl.shadow.map) { dl.shadow.map.dispose(); dl.shadow.map = null; }
       scene.traverse((o) => { if (o.material) [].concat(o.material).forEach((m) => { m.needsUpdate = true; }); });
+      sea.visible = Q < 2; if (Q === 2 && !water) { try { const wnW = A.water.clone(); wnW.repeat.set(1, 1); wnW.needsUpdate = true; water = new Water(new THREE.PlaneGeometry(2400, 1400), { textureWidth: 512, textureHeight: 512, waterNormals: wnW, sunDirection: sunDir.clone(), sunColor: 0xffb27a, waterColor: 0x0a5a70, distortionScale: 3.4, fog: true }); water.rotation.x = -Math.PI / 2; water.position.copy(sea.position); water.material.uniforms.size.value = 0.6; scene.add(water); } catch (er) { console.warn('water', er); water = null; sea.visible = true; } } if (water) water.visible = Q === 2;
       if (Q === 2) {
-        if (!composer) { composer = new EffectComposer(renderer); composer.addPass(new RenderPass(scene, camera)); bloom = new UnrealBloomPass(new THREE.Vector2(api.W, api.H), 0.42, 0.7, 0.82); composer.addPass(bloom); composer.addPass(new OutputPass()); }
-        composer.setPixelRatio(pr); composer.setSize(api.W, api.H);
+        if (!composer) { composer = new EffectComposer(renderer); composer.addPass(new RenderPass(scene, camera)); try { gtao = new GTAOPass(scene, camera, api.W, api.H); gtao.updateGtaoMaterial({ radius: 1.1, distanceExponent: 1.2, thickness: 1.4, scale: 1.15, samples: 12 }); gtao.blendIntensity = 0.9; composer.addPass(gtao); } catch (er) { console.warn('gtao', er); gtao = null; } bloom = new UnrealBloomPass(new THREE.Vector2(api.W, api.H), 0.42, 0.7, 0.82); composer.addPass(bloom); grade = new ShaderPass(GradeShader); composer.addPass(grade); composer.addPass(new OutputPass()); }
+        composer.setPixelRatio(pr); composer.setSize(api.W, api.H); grade.uniforms.px.value.set(1 / (api.W * pr), 1 / (api.H * pr));
       }
     };
 
@@ -682,6 +704,7 @@ export const PRAIA3D = {
         camPos.lerp(want, Math.min(1, fdt * 7));
         camera.position.copy(camPos); look.set(s.x, lk + s.y * 0.6, s.z); camera.lookAt(look);
         dl.position.set(s.x + lightDir.x * 160, lightDir.y * 160, s.z + lightDir.z * 160); dl.target.position.set(s.x, 0, s.z);
+        if (water && water.visible) water.material.uniforms.time.value = t * 0.6;
         wn.offset.x = t * 0.012; wn.offset.y = t * 0.02; wn2.offset.x = -t * 0.02; wn2.offset.y = t * 0.035;
         foam.position.z = SEA - 6 + Math.sin(t * 0.9) * 1.6; foam.material.opacity = 0.55 + Math.sin(t * 0.9 + 1) * 0.3; foamTex.offset.x = t * 0.004;
         ring.scale.setScalar(1 + Math.sin(t * 5) * 0.08); icon.position.y = 6 + Math.sin(t * 2.5) * 0.5;
