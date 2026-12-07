@@ -56,7 +56,7 @@ function facade(kind) {
 export const PRAIA3D = {
   three: true, title: 'Rolê na Praia 3D', emoji: '🌴', unit: 40, lives: 3,
   intro: 'Cidade de praia em 3D no pôr do sol. Pegue a <b>encomenda 📦</b> e leve até a <b>casa 🏠</b>. Os <b>fiscais</b> saem da viatura e correm atrás de você: fuja, entre num carro ou resolva no <b>soco 👊</b>!',
-  tips: ['🕹️ Arraste = anda / corre', '👊 Soco derruba fiscal (+25)', '🚗 Perto do carro = Entrar', '🎥 Câmera · ✨ Gráfico'],
+  tips: ['🕹️ Arraste = anda / corre', '👊 Soco (+25) · 🔫 Moeda (+15)', '🚗 Perto do carro = Entrar', '🎥 Câmera · ✨ Gráfico'],
   make(api) {
     const mobile = matchMedia('(pointer: coarse)').matches;
     const A = LOADED;
@@ -167,6 +167,8 @@ export const PRAIA3D = {
       }
     });
     const fMap = facade('map'), fOrm = facade('orm'), fEm = facade('em');
+    const shopTex = canvasTex(256, 64, (g, w, h) => { g.fillStyle = '#2a2d38'; g.fillRect(0, 0, w, h); const cs = ['#ffcf8a', '#9fe8ff', '#ffb3d1', '#fff2c4']; for (let x = 0; x < 4; x++) { const gr = g.createLinearGradient(0, 14, 0, 58); gr.addColorStop(0, cs[x]); gr.addColorStop(1, '#5a4a3a'); g.fillStyle = gr; g.fillRect(x * 64 + 6, 16, 52, 42); g.fillStyle = ['#e63946', '#2a9d8f', '#f4a261', '#7c5cff'][x]; g.fillRect(x * 64 + 2, 4, 60, 10); } }, [2, 1]);
+    const shopM = new THREE.MeshStandardMaterial({ map: shopTex, emissiveMap: shopTex, emissive: '#ffffff', emissiveIntensity: 0.9, roughness: 0.35, metalness: 0.2 });
     Object.values(groups).forEach((cl) => {
       const mk = (t) => { const c = t.clone(); c.repeat.set(cl.rx, cl.h / 12.8); c.needsUpdate = true; return c; };
       const side = new THREE.MeshStandardMaterial({ map: mk(fMap), roughnessMap: mk(fOrm), metalnessMap: mk(fOrm), roughness: 1, metalness: 1, emissiveMap: mk(fEm), emissive: '#ffb45a', emissiveIntensity: 1.4 });
@@ -179,6 +181,10 @@ export const PRAIA3D = {
       const cap = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.5, 1), roof, cl.list.length);
       cl.list.forEach((b, n) => { m4.compose(v3.set(b.x, 0.3 + cl.h + 0.25, b.z), q.identity(), sc.set(b.w + 0.6, 1, b.d + 0.6)); cap.setMatrixAt(n, m4); });
       cap.castShadow = true; scene.add(cap);
+      // térreo com vitrine iluminada + caixas d'água no telhado
+      const shop = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 3.4, 1), shopM, cl.list.length), tank = new THREE.InstancedMesh(new THREE.BoxGeometry(2.4, 1.8, 2.4), roof, cl.list.length);
+      cl.list.forEach((b, n) => { m4.compose(v3.set(b.x, 0.3 + 1.7, b.z), q.identity(), sc.set(b.w + 0.25, 1, b.d + 0.25)); shop.setMatrixAt(n, m4); m4.makeTranslation(b.x + (hash(n, 3) - 0.5) * b.w * 0.5, 0.3 + cl.h + 1.4, b.z + (hash(n, 9) - 0.5) * b.d * 0.5); tank.setMatrixAt(n, m4); });
+      tank.castShadow = true; scene.add(shop, tank);
     });
     const grassTex = canvasTex(128, 128, (g, w, h) => { g.fillStyle = '#3f9a56'; g.fillRect(0, 0, w, h); for (let i = 0; i < 2500; i++) { g.fillStyle = Math.random() < 0.5 ? 'rgba(20,90,40,.35)' : 'rgba(150,220,120,.25)'; g.fillRect(Math.random() * w, Math.random() * h, 1.5, 3); } }, [6, 6]);
     const parkM = new THREE.MeshStandardMaterial({ map: grassTex, roughness: 1 });
@@ -249,6 +255,14 @@ export const PRAIA3D = {
     lampXs.forEach((x, n) => { m4.makeTranslation(x, 0, SAND + 0.6); lampP.setMatrixAt(n, m4); m4.makeTranslation(x, 6.7, SAND + 0.6); lampB.setMatrixAt(n, m4); });
     lampP.castShadow = true; scene.add(lampP, lampB);
 
+    // poças de luz dos postes, nuvens, areia molhada
+    const glowTex = canvasTex(128, 128, (g) => { const r = g.createRadialGradient(64, 64, 0, 64, 64, 64); r.addColorStop(0, 'rgba(255,215,150,.85)'); r.addColorStop(0.4, 'rgba(255,190,110,.3)'); r.addColorStop(1, 'rgba(255,180,100,0)'); g.fillStyle = r; g.fillRect(0, 0, 128, 128); });
+    const pool = new THREE.InstancedMesh(new THREE.PlaneGeometry(13, 13).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: glowTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.55 }), lampXs.length);
+    lampXs.forEach((x, n) => { m4.makeTranslation(x, 0.07, SAND + 0.6); pool.setMatrixAt(n, m4); }); scene.add(pool);
+    const cloudTex = canvasTex(256, 128, (g) => { for (let i = 0; i < 26; i++) { const x = rnd(40, 216), y = rnd(50, 90), r = rnd(18, 40), gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, 'rgba(255,255,255,.55)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2); } });
+    for (let k = 0; k < 14; k++) { const a = rnd(0, Math.PI * 2), d = rnd(500, 800), sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: cloudTex, color: pick(['#ffb59a', '#ff9db0', '#ffd0a8', '#e6a0c8']), transparent: true, opacity: rnd(0.5, 0.9), fog: false, depthWrite: false })); sp.scale.set(rnd(260, 460), rnd(70, 130), 1); sp.position.set(Math.sin(a) * d, rnd(90, 230), Math.cos(a) * d); scene.add(sp); }
+    const wet = new THREE.Mesh(new THREE.PlaneGeometry(16 * C + 400, 9), new THREE.MeshStandardMaterial({ color: '#b08e62', roughness: 0.12, metalness: 0.3, envMapIntensity: 1.4 })); wet.rotation.x = -Math.PI / 2; wet.position.set(0, 0.05, SEA - 6.5); wet.receiveShadow = true; scene.add(wet);
+
     // ---------- carros (perfil extrudado, pintura brilhante) ----------
     const profile = (pts) => { const sh = new THREE.Shape(); pts.forEach(([x, y], i) => (i ? sh.lineTo(x, y) : sh.moveTo(x, y))); return sh; };
     const carGeo = (pts, width, bevel) => { const g = new THREE.ExtrudeGeometry(profile(pts), { depth: width - bevel * 2, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 3 }); g.translate(0, 0, -(width - bevel * 2) / 2); g.rotateY(-Math.PI / 2); return g; };
@@ -297,6 +311,8 @@ export const PRAIA3D = {
       mesh.geometry = g; mesh.material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0 });
     }
     const people = [];
+    const LIMBS = [['RightArm', 'RightForeArm', [-0.8, 0.55, 0.3]], ['RightForeArm', 'RightHand', [-0.45, 0.9, 0.2]], ['LeftArm', 'LeftForeArm', [0.85, 0.5, -0.1]], ['LeftForeArm', 'LeftHand', [0.6, 0.75, 0.35]], ['RightUpLeg', 'RightLeg', [-0.3, -1, 0.4]], ['RightLeg', 'RightFoot', [-0.2, -0.75, -0.55]], ['LeftUpLeg', 'LeftLeg', [0.35, -1, -0.05]], ['LeftLeg', 'LeftFoot', [0.2, -1, 0.3]]];
+    const tmpQ3 = new THREE.Quaternion(), vL = new THREE.Vector3();
     function makePerson(kind, pal) {
       const src = kind === 'fiscal' ? A.fiscal : A.homem;
       const model = SkeletonUtils.clone(src.scene), root = new THREE.Group(), tilt = new THREE.Group();
@@ -308,9 +324,21 @@ export const PRAIA3D = {
       const p = {
         kind, root, tilt, model, mixer, acts, cur: 'idle', fall: 0, fallMax: 1, x: 0, z: 0,
         set(name) { if (name === p.cur || !acts[name]) return; acts[name].reset().setEffectiveWeight(1).play(); acts[name].crossFadeFrom(acts[p.cur], 0.22, true); p.cur = name; },
-        knock(t) { p.fall = t; p.fallMax = t; },
+        // queda "física": leva um empurrão pra trás, quica no chão, braços e pernas soltos, depois levanta
+        knock(t, fx = s.x, fz = s.z, force = 5.5) { p.fall = t; p.fallMax = t; const a = Math.atan2(p.x - fx, p.z - fz); p.kvx = Math.sin(a) * force; p.kvz = Math.cos(a) * force; p.roll = rnd(-0.55, 0.55); p.flip = Math.random() < 0.5 ? 1 : -1; p.root.rotation.y = a + Math.PI; p.set('idle'); },
         tick(dt, near) {
-          if (p.fall > 0) { p.fall -= dt; const up = Math.min(1, p.fall / 0.5), dn = Math.min(1, (p.fallMax - p.fall) / 0.28), k = Math.min(up, dn); tilt.rotation.x = -Math.PI / 2 * k; tilt.position.y = 0.16 * k; if (p.fall <= 0) { tilt.rotation.x = 0; tilt.position.y = 0; } return; }
+          if (p.fall > 0) {
+            p.fall -= dt; const el = p.fallMax - p.fall;
+            if (Math.abs(p.kvx) + Math.abs(p.kvz) > 0.05) { slide(p, p.kvx * dt, p.kvz * dt, 0.4); const f = Math.pow(0.03, dt); p.kvx *= f; p.kvz *= f; }
+            const x = el / 0.55, dn = x < 0.7 ? (x / 0.7) ** 2 : x < 1 ? 1 - 0.13 * Math.sin((x - 0.7) / 0.3 * Math.PI) : 1, u = Math.min(1, p.fall / 0.8), up = u * u * (3 - 2 * u), k = Math.min(dn, up);
+            tilt.rotation.x = -Math.PI / 2 * k; tilt.rotation.z = p.roll * k; tilt.position.y = 0.14 * k + (x < 1 ? Math.sin(Math.PI * x) * 0.35 : 0);
+            mixer.update(dt * 0.4);
+            if (!p.limbs) p.limbs = LIMBS.map(([b, c, d]) => [model.getObjectByName('mixamorig' + b), model.getObjectByName('mixamorig' + c), d]).filter((l) => l[0] && l[1]);
+            const w = Math.min(1, el / 0.22) * Math.min(1, p.fall / 0.7);
+            if (w > 0.01) { root.updateMatrixWorld(true); model.getWorldQuaternion(tmpQ3); for (const [b, c, d] of p.limbs) { vL.set(d[0] * p.flip, d[1], d[2]).normalize().applyQuaternion(tmpQ3); aim(b, c, vL, w); } }
+            if (p.fall <= 0) { tilt.rotation.x = tilt.rotation.z = 0; tilt.position.y = 0; }
+            return;
+          }
           if (near) mixer.update(dt);
         },
         remove() { scene.remove(root); mixer.stopAllAction(); const i = people.indexOf(p); if (i >= 0) people.splice(i, 1); },
@@ -341,7 +369,7 @@ export const PRAIA3D = {
     });
 
     // ---------- estado ----------
-    const s = { x: 6, z: 2 * C + 2, a: Math.PI / 2, face: Math.PI / 2, v: 0, car: null, cars: [], coins: [], cops: [], officers: [], traffic: [], time: 75, dels: 0, has: false, tgt: null, joy: null, inv: 0, t: 0, lv: 3, camMode: 0, camYaw: Math.PI / 2, btns: [], punch: 0, punchCd: 0, punched: false, kos: 0 };
+    const s = { x: 6, z: 2 * C + 2, a: Math.PI / 2, face: Math.PI / 2, v: 0, car: null, cars: [], coins: [], cops: [], officers: [], traffic: [], time: 75, dels: 0, has: false, tgt: null, joy: null, inv: 0, t: 0, lv: 3, camMode: 0, camYaw: Math.PI / 2, btns: [], punch: 0, punchCd: 0, punched: false, kos: 0, shots: [], shootCd: 0, aimT: 0, y: 0, vy: 0, chatT: 3, heat: 0, heatCd: 0 };
     hero.x = s.x; hero.z = s.z;
     const CAR_COLS = ['#d7263d', '#1b6fd1', '#f2a900', '#18a76a', '#f2f2f2', '#ff5c9a', '#15181f', '#7b4bd8'];
     const parkAt = (x, z, ry) => { const m = makeCar(pick(CAR_COLS)); m.position.set(x, 0, z); m.rotation.y = ry; s.cars.push(m); };
@@ -366,6 +394,50 @@ export const PRAIA3D = {
     newTarget();
     applyQ();
 
+    // ---------- som: vozes em português (fala do navegador) + efeitos sintetizados ----------
+    const soundOn = !['off', '0'].includes(localStorage.getItem('grana.sound'));
+    let ac = null, sirenG = null, sirenO = null, seaG = null, lastSay = 0;
+    const FALAS = {
+      fiscalChase: ['Parado aí!', 'Volta aqui!', 'Pega ele!', 'Fiscalização! Parado!', 'Não corre não!'],
+      fiscalFine: ['Tá multado!', 'Toma a multa!', 'Peguei você!'],
+      fiscalHit: ['Ai!', 'Aaai, minhas costas!', 'Ui!', 'Reforço! Reforço!'],
+      civHit: ['Ai! Tá maluco?', 'Socorro!', 'Ei! Que isso?', 'Aaai!'],
+      civScare: ['Cuidado!', 'Corre!', 'Sai da frente!', 'Olha o carro!', 'Socorro!'],
+      chat: ['E aí, beleza?', 'Que sol, hein?', 'Bora pro mar!', 'Tá caro tudo, né?', 'Hoje eu não gasto nada!', 'Viu o jogo ontem?', 'Passa a bola!', 'Olha a água de coco!', 'Kkkk, mentira!'],
+      deliver: ['Entregue!', 'Mais uma!', 'Valeu, chefe!'],
+    };
+    let vz = null; const pickVoice = () => { try { const v = speechSynthesis.getVoices(); vz = v.find((x) => /pt[-_]BR/i.test(x.lang)) || v.find((x) => /^pt/i.test(x.lang)) || null; } catch {} };
+    if (soundOn && 'speechSynthesis' in window) { pickVoice(); try { speechSynthesis.addEventListener('voiceschanged', pickVoice); } catch {} }
+    const voice = (kind, p) => {
+      if (!soundOn) return;
+      const urgent = kind !== 'chat', now = performance.now();
+      if (kind === 'civHit' || kind === 'fiscalHit' || kind === 'civScare') fx.yell(kind === 'fiscalHit' ? 150 : pick([190, 230, 270]));
+      if (!('speechSynthesis' in window) || now - lastSay < (urgent ? 1100 : 5000)) return;
+      try {
+        if (speechSynthesis.speaking) { if (!urgent) return; speechSynthesis.cancel(); }
+        const u = new SpeechSynthesisUtterance(pick(FALAS[kind])); u.lang = 'pt-BR'; if (vz) u.voice = vz;
+        u.pitch = kind.startsWith('fiscal') ? 0.6 : p ? 0.8 + ((p.x * 7 + 3) % 10) / 10 * 0.9 : 1; u.rate = urgent ? 1.25 : 1.05; u.volume = kind === 'chat' ? 0.55 : 1;
+        speechSynthesis.speak(u); lastSay = now;
+      } catch {}
+    };
+    const noiseBuf = () => { const b = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate), d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; return b; };
+    const fx = {
+      init() {
+        if (!soundOn || ac) return;
+        try {
+          ac = new (window.AudioContext || window.webkitAudioContext)(); fx.nb = noiseBuf();
+          const n = ac.createBufferSource(); n.buffer = fx.nb; n.loop = true; const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 520; seaG = ac.createGain(); seaG.gain.value = 0; n.connect(lp).connect(seaG).connect(ac.destination); n.start();
+          sirenO = ac.createOscillator(); sirenO.type = 'square'; const sf = ac.createBiquadFilter(); sf.type = 'lowpass'; sf.frequency.value = 1400; sirenG = ac.createGain(); sirenG.gain.value = 0; sirenO.connect(sf).connect(sirenG).connect(ac.destination); sirenO.start();
+        } catch { ac = null; }
+      },
+      thud() { if (!ac) return; const t = ac.currentTime, n = ac.createBufferSource(); n.buffer = fx.nb; const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 380; const g = ac.createGain(); g.gain.setValueAtTime(0.9, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.16); n.connect(lp).connect(g).connect(ac.destination); n.start(t); n.stop(t + 0.18); const o = ac.createOscillator(), g2 = ac.createGain(); o.frequency.setValueAtTime(120, t); o.frequency.exponentialRampToValueAtTime(45, t + 0.15); g2.gain.setValueAtTime(0.7, t); g2.gain.exponentialRampToValueAtTime(0.001, t + 0.18); o.connect(g2).connect(ac.destination); o.start(t); o.stop(t + 0.2); },
+      pew() { if (!ac) return; const t = ac.currentTime, o = ac.createOscillator(), g = ac.createGain(); o.type = 'triangle'; o.frequency.setValueAtTime(700, t); o.frequency.exponentialRampToValueAtTime(1900, t + 0.07); g.gain.setValueAtTime(0.22, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.14); o.connect(g).connect(ac.destination); o.start(t); o.stop(t + 0.15); },
+      yell(base) { if (!ac) return; const t = ac.currentTime, bp = ac.createBiquadFilter(), g = ac.createGain(); bp.type = 'bandpass'; bp.frequency.value = 1050; bp.Q.value = 1.6; g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.2, t + 0.04); g.gain.exponentialRampToValueAtTime(0.001, t + 0.42); bp.connect(g).connect(ac.destination); for (const dt of [0, 7]) { const o = ac.createOscillator(); o.type = 'sawtooth'; o.detune.value = dt; o.frequency.setValueAtTime(base * 1.5, t); o.frequency.linearRampToValueAtTime(base * 1.9, t + 0.08); o.frequency.exponentialRampToValueAtTime(base * 0.9, t + 0.4); o.connect(bp); o.start(t); o.stop(t + 0.45); } },
+      jump() { if (!ac) return; const t = ac.currentTime, o = ac.createOscillator(), g = ac.createGain(); o.frequency.setValueAtTime(260, t); o.frequency.exponentialRampToValueAtTime(520, t + 0.12); g.gain.setValueAtTime(0.12, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.16); o.connect(g).connect(ac.destination); o.start(t); o.stop(t + 0.17); },
+      ambient(copDist, seaDist, t) { if (!ac) return; const now = ac.currentTime; seaG.gain.setTargetAtTime(clamp(1 - seaDist / 70, 0, 1) * (0.05 + 0.04 * Math.sin(t * 0.9)), now, 0.2); sirenG.gain.setTargetAtTime(clamp(1 - copDist / 75, 0, 1) * 0.035, now, 0.15); sirenO.frequency.setTargetAtTime(Math.sin(t * 5.5) > 0 ? 880 : 660, now, 0.04); },
+      stop() { try { if ('speechSynthesis' in window) speechSynthesis.cancel(); if (ac) ac.close(); } catch {} ac = null; },
+    };
+    fx.init();
     const lose = (txt = '-5s') => { if (s.inv > 0) return; s.inv = 2; api.lives(--s.lv); api.shake(); api.sfx('hit'); s.time = Math.max(0, s.time - 5); api.floatBig(txt, '#ef4444'); if (s.lv <= 0) api.die(api.W / 2, api.H / 2); };
     const toggleCar = () => {
       if (s.car) {
@@ -380,11 +452,21 @@ export const PRAIA3D = {
     const nextCam = () => { s.camMode = (s.camMode + 1) % CAMS.length; api.floatBig('🎥 ' + CAMS[s.camMode], '#fff'); api.sfx('tap'); };
     const nextQ = () => { Q = (Q + 1) % 3; localStorage.setItem('grana.g3.q', Q); applyQ(); api.floatBig('✨ Gráfico ' + QN[Q], '#fff'); };
     const doPunch = () => { if (s.car || s.punchCd > 0) return; s.punch = 0.36; s.punchCd = 0.42; s.punched = false; api.sfx('tap'); };
+    const alertCops = (txt) => { if (s.heatCd > 0) return; s.heat = 35; s.heatCd = 6; api.floatBig(txt, '#ff6b6b'); voice('fiscalChase'); };
+    const doJump = () => { if (s.car || s.y > 0.01) return; s.vy = 7.6; s.y = 0.02; fx.jump(); };
+    const doShoot = () => { // lançador de moedas: mira sozinho no fiscal mais perto que estiver na frente
+      if (s.car || s.shootCd > 0) return;
+      let dir = s.face, best = 0.6;
+      for (const o of s.officers) { if (o.fall > 0) continue; const dx = o.x - s.x, dz = o.z - s.z, d = Math.hypot(dx, dz), a = Math.atan2(dx, dz), df = Math.abs(angDiff(a, s.face)); if (d < 45 && df < best && los(s.x, s.z, o.x, o.z)) { best = df; dir = a; } }
+      s.face = s.a = dir; s.shootCd = 0.32; s.aimT = 0.3;
+      const m = new THREE.Mesh(coinG, coinM); m.scale.setScalar(0.5); m.position.set(s.x + Math.sin(dir) * 0.9, 1.35, s.z + Math.cos(dir) * 0.9); scene.add(m);
+      s.shots.push({ m, x: m.position.x, z: m.position.z, dx: Math.sin(dir), dz: Math.cos(dir), life: 1.1 }); fx.pew();
+    };
     const inBtn = (x, y) => s.btns.find((b) => x > b.x && x < b.x + b.w && y > b.y && y < b.y + b.h);
     const spawnOfficer = (cop) => {
       const o = makePerson('fiscal'); const sx = cop.x + Math.cos(cop.a) * 1.8, sz = cop.z - Math.sin(cop.a) * 1.8, bad = hitAt(sx, sz, 0.5);
       o.x = bad ? cop.x : sx; o.z = bad ? cop.z : sz; o.cop = cop; o.cd = 0.6; o.stuck = 0; o.jump = 0.45; cop.officer = o; s.officers.push(o); o.set('run');
-      api.floatBig('🚨 FISCAL NA COLA!', '#ff6b6b'); api.sfx('hit');
+      api.floatBig('🚨 FISCAL NA COLA!', '#ff6b6b'); api.sfx('hit'); voice('fiscalChase');
     };
 
     const camPos = new THREE.Vector3(s.x - 6, 3, s.z), look = new THREE.Vector3(), tmpQ = new THREE.Quaternion(), tmpQ2 = new THREE.Quaternion(), va = new THREE.Vector3(), vb = new THREE.Vector3(), vd = new THREE.Vector3(), want = new THREE.Vector3();
@@ -397,18 +479,18 @@ export const PRAIA3D = {
     const K = (...c) => c.some((k) => api.keys[k]);
 
     return {
-      destroy() { envRT.dispose(); pmrem.dispose(); if (composer) composer.dispose(); renderer.dispose(); renderer.forceContextLoss(); gl.remove(); },
+      destroy() { fx.stop(); envRT.dispose(); pmrem.dispose(); if (composer) composer.dispose(); renderer.dispose(); renderer.forceContextLoss(); gl.remove(); },
       pointer(x, y, down) {
         if (!down) { s.joy = null; s.btnHold = false; return; }
         if (!s.joy && !s.btnHold) { const b = inBtn(x, y); if (b) { s.btnHold = true; b.fn(); return; } s.joy = { ox: x, oy: y, x, y }; return; }
         if (s.joy) { s.joy.x = x; s.joy.y = y; }
       },
-      key(k) { const l = k.toLowerCase(); if (l === 'e' || l === 'f') toggleCar(); else if (l === 'c' || l === 'v') nextCam(); else if (l === 'g') nextQ(); else if (k === ' ' || l === 'x' || l === 'j') doPunch(); },
+      key(k) { const l = k.toLowerCase(); if (l === 'e') toggleCar(); else if (l === 'c') nextCam(); else if (l === 'q') nextQ(); else if (k === ' ') doJump(); else if (l === 'f') doPunch(); else if (l === 'g' || l === 't') doShoot(); },
       update(dt) {
-        s.t += dt; s.time -= dt; s.inv = Math.max(0, s.inv - dt); s.punchCd = Math.max(0, s.punchCd - dt);
+        s.t += dt; s.time -= dt; s.inv = Math.max(0, s.inv - dt); s.punchCd = Math.max(0, s.punchCd - dt); s.shootCd = Math.max(0, s.shootCd - dt); s.aimT = Math.max(0, s.aimT - dt); s.heat = Math.max(0, s.heat - dt); s.heatCd = Math.max(0, s.heatCd - dt);
         if (s.time <= 0) { s.time = 0; return api.die(api.W / 2, api.H / 2); }
         // entrada: teclado (pelo código da tecla, não trava com Shift) ou dedo
-        let ix = (K('ArrowRight', 'KeyD') ? 1 : 0) - (K('ArrowLeft', 'KeyA') ? 1 : 0), iy = (K('ArrowUp', 'KeyW') ? 1 : 0) - (K('ArrowDown', 'KeyS') ? 1 : 0), im = ix || iy ? 1 : 0, sprint = K('ShiftLeft', 'ShiftRight');
+        let ix = (K('ArrowRight', 'KeyD') ? 1 : 0) - (K('ArrowLeft', 'KeyA') ? 1 : 0), iy = (K('ArrowUp', 'KeyW') ? 1 : 0) - (K('ArrowDown', 'KeyS') ? 1 : 0), im = ix || iy ? 1 : 0, sprint = K('ShiftLeft', 'ShiftRight', 'KeyR');
         if (ix && iy) { ix *= 0.707; iy *= 0.707; }
         if (s.joy) { const dx = s.joy.x - s.joy.ox, dy = s.joy.y - s.joy.oy, m = Math.hypot(dx, dy); if (m > 8) { im = Math.min(1, m / 62); ix = dx / m * im; iy = -dy / m * im; sprint = sprint || m > 105; } }
         if (s.car) {
@@ -417,7 +499,13 @@ export const PRAIA3D = {
           s.a -= ix * 2.3 * dt * clamp(s.v / 11, -1, 1);
           const o = { x: s.x, z: s.z };
           if (slide(o, Math.sin(s.a) * s.v * dt, Math.cos(s.a) * s.v * dt, 1.7)) { if (Math.abs(s.v) > 14) { api.shake(); api.sfx('hit'); } s.v *= 0.35; }
-          s.x = o.x; s.z = o.z; s.car.position.set(s.x, 0, s.z); s.car.rotation.y = s.a; s.car.rotation.z = clamp(-ix * s.v * 0.003, -0.05, 0.05);
+          s.x = o.x; s.z = o.z;
+          // batida em outro carro: empurra, faz barulho e chama os fiscais (de viatura e a pé)
+          for (const m of [...s.cars, ...s.traffic.map((c) => c.m)]) {
+            const dx = m.position.x - s.x, dz = m.position.z - s.z, d = Math.hypot(dx, dz);
+            if (d < 3 && d > 0.01) { const push = (3 - d); s.x -= dx / d * push; s.z -= dz / d * push; if (Math.abs(s.v) > 6) { api.shake(); fx.thud(); api.sfx('hit'); if (s.cars.includes(m) && !hitAt(m.position.x + dx / d * 0.8, m.position.z + dz / d * 0.8, 1.6)) { m.position.x += dx / d * 0.8; m.position.z += dz / d * 0.8; m.rotation.y += rnd(-0.25, 0.25); } alertCops('💥 BATEU! Fiscais a caminho'); s.v *= -0.3; } }
+          }
+          s.car.position.set(s.x, 0, s.z); s.car.rotation.y = s.a; s.car.rotation.z = clamp(-ix * s.v * 0.003, -0.05, 0.05);
           s.camYaw += angDiff(s.a, s.camYaw) * Math.min(1, dt * 3.2);
         } else {
           // andar relativo à câmera: frente = pra onde a câmera olha; esquerda/direita viram junto
@@ -430,7 +518,9 @@ export const PRAIA3D = {
           s.face += angDiff(s.a, s.face) * Math.min(1, dt * 13);
           const o = { x: s.x, z: s.z }; slide(o, Math.sin(s.a) * s.v * dt, Math.cos(s.a) * s.v * dt, 0.45); s.x = o.x; s.z = o.z;
         }
-        hero.x = s.x; hero.z = s.z; hero.root.position.set(s.x, 0, s.z); hero.root.rotation.y = s.car ? s.a : s.face;
+        if (s.y > 0 || s.vy > 0) { s.vy -= 21 * dt; s.y += s.vy * dt; if (s.y <= 0) { s.y = 0; s.vy = 0; } }
+        if (s.car) { s.y = 0; s.vy = 0; }
+        hero.x = s.x; hero.z = s.z; hero.root.position.set(s.x, s.y, s.z); hero.root.rotation.y = s.car ? s.a : s.face;
         hero.set(s.v > 4.6 ? 'run' : s.v > 0.5 ? 'walk' : 'idle'); hero.acts.walk.timeScale = clamp(s.v / 1.9, 0.8, 1.7); hero.acts.run.timeScale = clamp(s.v / 6.2, 0.85, 1.45);
         hero.mixer.update(dt);
         // soco
@@ -446,20 +536,34 @@ export const PRAIA3D = {
               if (p.fall > 0) continue; const dx = p.x - s.x, dz = p.z - s.z, d = Math.hypot(dx, dz);
               if (d < 2.3 && Math.abs(angDiff(Math.atan2(dx, dz), s.face)) < 1.2) {
                 hit = true; p.root.rotation.y = Math.atan2(-dx, -dz);
-                if (p.kind === 'fiscal') { p.knock(5); s.kos++; api.add(25, api.W / 2, api.H / 2 - 60, '#ff9f43'); api.combo(); api.floatBig('POW! 💥 FISCAL NO CHÃO', '#ff9f43'); }
-                else { p.knock(2.6); p.flee = 7; api.floatBig('POW! 💥', '#fff'); }
+                if (p.kind === 'fiscal') { p.knock(5); voice('fiscalHit'); s.kos++; api.add(25, api.W / 2, api.H / 2 - 60, '#ff9f43'); api.combo(); api.floatBig('POW! 💥 FISCAL NO CHÃO', '#ff9f43'); }
+                else { p.knock(2.8); p.flee = 7; voice('civHit', p); api.floatBig('POW! 💥', '#fff'); alertCops('👀 Viram a confusão! Fiscais a caminho'); }
               }
             }
-            if (hit) { api.shake(); api.sfx('hit'); api.burst(api.W / 2, api.H / 2 - 30, '#ffd84d', 16); }
+            if (hit) { fx.thud(); api.shake(); api.sfx('hit'); api.burst(api.W / 2, api.H / 2 - 30, '#ffd84d', 16); }
           }
           if (s.punch <= 0) hero.tilt.rotation.x = 0;
         }
+        // tiros de moeda
+        if (s.aimT > 0 && s.punch <= 0 && armB && foreB && handB) { hero.root.updateMatrixWorld(true); vd.set(Math.sin(s.face), 0.05, Math.cos(s.face)).normalize(); const k = Math.min(1, s.aimT / 0.12); aim(armB, foreB, vd, k); aim(foreB, handB, vd, k); }
+        s.shots = s.shots.filter((b) => {
+          b.life -= dt; b.x += b.dx * 42 * dt; b.z += b.dz * 42 * dt; b.m.position.set(b.x, 1.35, b.z); b.m.rotation.y += dt * 20;
+          let hit = b.life <= 0 || solid(b.x, b.z);
+          if (!hit) for (const p of [...s.officers, ...npcs]) {
+            if (p.fall > 0 || Math.hypot(p.x - b.x, p.z - b.z) > 1.1) continue; hit = true;
+            if (p.kind === 'fiscal') { p.knock(4, b.x - b.dx * 3, b.z - b.dz * 3, 4); voice('fiscalHit'); fx.thud(); s.kos++; api.add(15, api.W / 2, api.H / 2 - 60, '#ffd84d'); api.combo(); api.floatBig('NA MOSCA! 🪙', '#ffd84d'); api.sfx('hit'); }
+            else { p.flee = 6; voice('civScare', p); }
+            break;
+          }
+          if (hit) scene.remove(b.m);
+          return !hit;
+        });
         // civis
         npcs.forEach((p) => {
           p.t += dt; const dH = Math.hypot(p.x - s.x, p.z - s.z), near = dH < 80;
           if (p.fall <= 0) {
             const carNear = s.car && dH < 7 && Math.abs(s.v) > 6;
-            if (carNear && p.flee <= 0) p.flee = 4;
+            if (carNear && p.flee <= 0) { p.flee = 4; voice('civScare', p); }
             if (p.flee > 0) {
               p.flee -= dt; p.set('run'); const a = Math.atan2(p.x - s.x, p.z - s.z); p.root.rotation.y += angDiff(a, p.root.rotation.y) * Math.min(1, dt * 8);
               const nx = p.x + Math.sin(a) * 6 * dt, nz = clamp(p.z + Math.cos(a) * 6 * dt, SAND + 1, SEA - 3); if (!hitAt(nx, nz, 0.4)) { p.x = nx; p.z = nz; }
@@ -498,7 +602,7 @@ export const PRAIA3D = {
         // entregas
         if (Math.hypot(s.tgt.x - s.x, s.tgt.z - s.z) < 3.2) {
           if (!s.has) { s.has = true; api.sfx('chest'); api.floatBig('Encomenda pega! 📦', '#ffd84d'); }
-          else { s.has = false; s.dels++; api.add(100, api.W / 2, api.H / 2 - 50, '#4ade80'); s.time += 15; api.sfx('level'); api.floatBig('ENTREGUE! +15s', '#4ade80'); api.burst(api.W / 2, api.H / 2, '#4ade80', 22); }
+          else { s.has = false; s.dels++; api.add(100, api.W / 2, api.H / 2 - 50, '#4ade80'); s.time += 15; api.sfx('level'); api.floatBig('ENTREGUE! +15s', '#4ade80'); voice('deliver'); api.burst(api.W / 2, api.H / 2, '#4ade80', 22); }
           newTarget();
           const c = s.has ? '#4ade80' : '#ffd84d'; beamM.color.set(c); ringM.color.set(c); arrow.material.color.set(c); icon.material.map = s.has ? icons.home : icons.box; icon.material.needsUpdate = true;
         }
@@ -515,7 +619,7 @@ export const PRAIA3D = {
           c.m.rotation.y += angDiff(Math.atan2(c.dx, c.dz), c.m.rotation.y) * Math.min(1, dt * 5); c.m.position.set(c.x - c.dz * 3, 0, c.z + c.dx * 3);
         });
         // viaturas: perseguem de verdade (se enxergam você vão direto; senão cortam pelas ruas até a esquina mais perto)
-        const nCops = Math.min(5, 2 + Math.floor(s.dels / 2) + (s.t > 40 ? 1 : 0));
+        const nCops = Math.min(6, 2 + Math.floor(s.dels / 2) + (s.t > 40 ? 1 : 0) + (s.heat > 0 ? 1 : 0));
         while (s.cops.length < nCops) {
           const p = roadPt(s.x, s.z, 80, 130), gx = clamp(Math.round(p.x / C), -3, 4) * C, gz = clamp(Math.round(p.z / C), -3, 2) * C;
           const m = makeCar('#14161c', true); m.position.set(gx, 0, gz); s.cops.push({ m, x: gx, z: gz, wx: gx, wz: gz, v: 0, officer: null, wait: s.t < 3 ? 7 : 0, a: 0 });
@@ -528,7 +632,7 @@ export const PRAIA3D = {
           if (c.officer) { if (!s.officers.includes(c.officer)) c.officer = null; return; }
           if (c.wait > 0) return;
           // fiscal salta da viatura quando chega perto e você está a pé (ou devagar)
-          if (see && d < 15 && (!s.car || Math.abs(s.v) < 7)) { c.v = 0; spawnOfficer(c); return; }
+          if (see && d < 15 && (!s.car || Math.abs(s.v) < 9)) { c.v = 0; spawnOfficer(c); return; }
           if (see) { c.wx = s.x; c.wz = s.z; c.seen = true; }
           else if (c.seen || Math.hypot(c.wx - c.x, c.wz - c.z) < 1.5) {
             c.seen = false;
@@ -548,18 +652,24 @@ export const PRAIA3D = {
           if (o.jump > 0) { o.jump -= dt; o.tilt.position.y = Math.sin(clamp(o.jump / 0.45, 0, 1) * Math.PI) * 0.9; }
           if (o.fall <= 0) {
             if (d > 75 || o.stuck > 4) { o.remove(); if (o.cop) { o.cop.officer = null; o.cop.wait = 0.5; } return false; }
-            if (s.car && d < 2.6 && Math.abs(s.v) > 8) { o.knock(5); api.add(10, api.W / 2, api.H / 2 - 50, '#ff9f43'); api.floatBig('STRIKE! 🎳', '#ff9f43'); api.sfx('hit'); }
+            if (s.car && d < 2.6 && Math.abs(s.v) > 8) { o.knock(5, s.x, s.z, 9); fx.thud(); voice('fiscalHit'); api.add(10, api.W / 2, api.H / 2 - 50, '#ff9f43'); api.floatBig('STRIKE! 🎳', '#ff9f43'); api.sfx('hit'); }
             else if (d > 1.15) {
               const a = Math.atan2(dx, dz); o.root.rotation.y += angDiff(a, o.root.rotation.y) * Math.min(1, dt * 9);
               const sp = Math.min(8.4, 7 + s.dels * 0.15), bx = o.x, bz = o.z; slide(o, Math.sin(a) * sp * dt, Math.cos(a) * sp * dt, 0.45);
               o.stuck = Math.hypot(o.x - bx, o.z - bz) < sp * dt * 0.3 ? o.stuck + dt : 0; o.set('run');
-            } else { o.set('idle'); if (o.cd <= 0 && !s.car) { o.cd = 2.4; lose('MULTADO! -5s'); } }
+            } else { o.set('idle'); if (o.cd <= 0 && !s.car && s.y < 0.9) { o.cd = 2.4; lose('MULTADO! -5s'); voice('fiscalFine'); } }
           }
           o.root.position.x = o.x; o.root.position.z = o.z; o.tick(dt, true);
           return true;
         });
       },
+      ambient() {
+        let cd = 999; for (const c of s.cops) cd = Math.min(cd, Math.hypot(c.x - s.x, c.z - s.z));
+        fx.ambient(cd, Math.abs(SEA - s.z), s.t);
+        s.chatT -= 1 / 60; if (s.chatT <= 0) { s.chatT = rnd(5, 9); const p = npcs.find((n) => (n.mode === 'chat' || n.mode === 'ball') && n.fall <= 0 && Math.hypot(n.x - s.x, n.z - s.z) < 16); if (p) voice('chat', p); }
+      },
       draw(ctx, t) {
+        this.ambient();
         const W = api.W, H = api.H, fdt = clamp(t - lastT, 0.001, 0.05); lastT = t;
         if (W !== lastW || H !== lastH) { renderer.setSize(W, H); if (composer) composer.setSize(W, H); camera.aspect = W / H; camera.updateProjectionMatrix(); lastW = W; lastH = H; }
         const cy = s.camMode === 2 ? Math.PI : s.camYaw;
@@ -570,7 +680,7 @@ export const PRAIA3D = {
         // não deixa a câmera entrar em prédio
         if (s.camMode !== 2) { let k = 1; while (k > 0.25 && solid(s.x + (want.x - s.x) * k, s.z + (want.z - s.z) * k)) k -= 0.12; if (k < 1) { want.x = s.x + (want.x - s.x) * k; want.z = s.z + (want.z - s.z) * k; want.y += (1 - k) * 2.5; } }
         camPos.lerp(want, Math.min(1, fdt * 7));
-        camera.position.copy(camPos); look.set(s.x, lk, s.z); camera.lookAt(look);
+        camera.position.copy(camPos); look.set(s.x, lk + s.y * 0.6, s.z); camera.lookAt(look);
         dl.position.set(s.x + lightDir.x * 160, lightDir.y * 160, s.z + lightDir.z * 160); dl.target.position.set(s.x, 0, s.z);
         wn.offset.x = t * 0.012; wn.offset.y = t * 0.02; wn2.offset.x = -t * 0.02; wn2.offset.y = t * 0.035;
         foam.position.z = SEA - 6 + Math.sin(t * 0.9) * 1.6; foam.material.opacity = 0.55 + Math.sin(t * 0.9 + 1) * 0.3; foamTex.offset.x = t * 0.004;
@@ -581,6 +691,7 @@ export const PRAIA3D = {
         if (Q === 2 && composer) composer.render(); else renderer.render(scene, camera);
         // HUD 2D
         ctx.clearRect(-50, -50, W + 100, H + 100);
+        { const vg = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.45, W / 2, H / 2, Math.max(W, H) * 0.75); vg.addColorStop(0, 'rgba(20,8,30,0)'); vg.addColorStop(1, 'rgba(20,8,30,.42)'); ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H); }
         ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(11,21,48,.7)'; ctx.beginPath(); ctx.roundRect(W / 2 - 150, 92, 300, 34, 17); ctx.fill();
         ctx.fillStyle = s.time < 10 ? '#ff6b6b' : '#fff'; ctx.font = '800 15px Inter, system-ui';
         ctx.fillText(`⏱ ${Math.ceil(s.time)}s   ${s.has ? '🏠 Entregar' : '📦 Buscar'} ${Math.round(dist2)}m   ✅ ${s.dels}   👊 ${s.kos}`, W / 2, 114);
@@ -590,13 +701,19 @@ export const PRAIA3D = {
         btn(W - 128, 182, 114, 38, '✨ ' + QN[Q], false, nextQ);
         const near = !s.car && s.cars.some((c) => Math.hypot(c.position.x - s.x, c.position.z - s.z) < 4.5);
         if (near || s.car) btn(W - 150, H - 96, 134, 54, s.car ? '🚶 Sair' : '🚗 Entrar', !s.car, toggleCar, 17);
-        if (!s.car) btn(W - 96, H - 190, 80, 80, '👊', false, doPunch, 34);
+        if (!s.car) { btn(W - 96, H - 190, 80, 80, '👊', false, doPunch, 34); btn(W - 186, H - 190, 80, 80, '🔫', false, doShoot, 34); btn(W - 96, H - 280, 80, 80, '⤴️', false, doJump, 32); }
+        if (!mobile && W > 760) { // mapa das teclas
+          const rows = [['W A S D', 'andar'], ['R / Shift', 'correr'], ['Espaço', 'pular'], ['F', 'soco'], ['G / T', 'atirar moeda'], ['E', 'carro'], ['C', 'câmera'], ['Q', 'gráfico']];
+          ctx.fillStyle = 'rgba(11,21,48,.6)'; ctx.beginPath(); ctx.roundRect(14, H - 30 - rows.length * 22, 196, rows.length * 22 + 16, 14); ctx.fill();
+          rows.forEach(([k, d], i) => { const y = H - 30 - rows.length * 22 + 24 + i * 22; ctx.textAlign = 'left'; ctx.fillStyle = '#ffd84d'; ctx.font = '800 13px Inter, system-ui'; ctx.fillText(k, 26, y); ctx.fillStyle = '#fff'; ctx.font = '600 13px Inter, system-ui'; ctx.fillText(d, 110, y); });
+          ctx.textAlign = 'center';
+        }
         if (s.joy) {
           ctx.strokeStyle = 'rgba(255,255,255,.5)'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(s.joy.ox, s.joy.oy, 62, 0, 7); ctx.stroke();
           const dx = s.joy.x - s.joy.ox, dy = s.joy.y - s.joy.oy, m = Math.hypot(dx, dy), f = m > 62 ? 62 / m : 1;
           ctx.fillStyle = 'rgba(255,255,255,.75)'; ctx.beginPath(); ctx.arc(s.joy.ox + dx * f, s.joy.oy + dy * f, 26, 0, 7); ctx.fill();
         }
-        if (s.t < 6 && !s.joy) api.hint(mobile ? 'Arraste o dedo pra andar · 👊 pra bater' : 'WASD/setas andam · Shift corre · Espaço soco · E carro · C câmera');
+        if (s.t < 6 && !s.joy) api.hint(mobile ? 'Arraste o dedo pra andar · 👊 soco · 🔫 moeda · ⤴️ pulo' : 'Teclas no cantinho de baixo 👇');
       },
     };
   },
