@@ -583,10 +583,11 @@ function gameCard() {
   return `<section class="card span-5 tilt game-card"><div class="game-card-in"><div class="game-ico">🪙</div><div><h2 style="margin:0 0 4px">Chuva de Moedas</h2>
     <div class="small muted">Recorde: <b>${best}</b> · moedas do jogo hoje: <b>${got}/${cap}</b></div></div></div>
     <div class="game-unlock"><span class="${gasto ? 'ok' : ''}">${gasto ? '✓' : '○'} Lançar um gasto hoje: +10 de limite</span><span class="${miss ? 'ok' : ''}">${miss ? '✓' : '○'} Fazer as 3 missões: +15 de limite</span></div>
-    <div style="display:flex;gap:8px"><button class="btn gold" style="flex:1" data-act="game" data-id="chuva">${got >= cap ? 'Jogar pelo recorde' : 'Jogar'}</button><a class="btn ghost" href="#jogos">Todos os jogos (6)</a></div></section>`;
+    <div style="display:flex;gap:8px"><button class="btn gold" style="flex:1" data-act="game" data-id="chuva">${got >= cap ? 'Jogar pelo recorde' : 'Jogar'}</button><a class="btn ghost" href="#jogos">Todos os jogos (7)</a></div></section>`;
 }
 const JOGOS = [
   { k: 'praia3d', nome: 'Rolê na Praia 3D', emoji: '🌴', sub: 'NOVO! Cidade de praia em 3D no pôr do sol: ande, dirija, faça entregas e fuja dos fiscais.', unit: 40, cor: 'linear-gradient(135deg,#ffb347,#ff3d8b 55%,#5b21b6)' },
+  { k: 'cobra', nome: 'Cobrinha da Grana', emoji: '🐍', sub: 'NOVO! Pegue moedas e cresça sem bater. Fica cada vez mais rápida.', unit: 30, cor: 'linear-gradient(135deg,#4ade80,#15803d)' },
   { k: 'chuva', nome: 'Chuva de Moedas', emoji: '🪙', sub: 'Pegue moedas, fuja dos boletos. Combos e poderes.', unit: 30, cor: 'linear-gradient(135deg,#f5b82e,#c98a10)' },
   { k: 'voo', nome: 'Voo do Cofrinho', emoji: '🐷', sub: 'Toque pra voar entre as dívidas. Quanto longe você vai?', unit: 20, cor: 'linear-gradient(135deg,#f472b6,#9d174d)' },
   { k: 'torre', nome: 'Torre de Moedas', emoji: '🏛️', sub: 'Empilhe moedas bem certinho. Perfeito = bônus.', unit: 12, cor: 'linear-gradient(135deg,#38bdf8,#1d4ed8)' },

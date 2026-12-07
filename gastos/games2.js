@@ -451,7 +451,112 @@ const CIDADE = {
   },
 };
 
-export const GAMES = { voo: VOO, torre: TORRE, quebra: QUEBRA, cidade: CIDADE };
+// ---------------- Cobrinha da Grana ----------------
+const COBRA = {
+  title: 'Cobrinha da Grana', emoji: '🐍', unit: 30,
+  intro: 'Deslize o dedo (ou setas) pra virar. Pegue <b>moedas</b> e cresça. Não bata na parede nem em você mesmo!',
+  tips: ['👆 Deslize = vira', '🪙 Moeda = +10 e cresce', '💎 Joia = +40 (some rápido)', '⚡ Fica mais rápida'],
+  make(api) {
+    const W = api.W, H = api.H;
+    const top = 140, bottom = 40, cell = Math.floor(Math.min((W - 24) / 11, (H - top - bottom) / 13, 46));
+    const cols = Math.floor((W - 24) / cell), rows = Math.floor((H - top - bottom) / cell);
+    const ox = (W - cols * cell) / 2, oy = top + (H - top - bottom - rows * cell) / 2;
+    const cx = Math.floor(cols / 2), cy = Math.floor(rows / 2);
+    const s = { body: [{ x: cx, y: cy + 1 }, { x: cx, y: cy + 2 }, { x: cx, y: cy + 3 }], prev: null, dir: { x: 0, y: -1 }, queue: [], acc: 0, grow: 0, coin: null, gem: null, eaten: 0, t: 0, started: false, sw: null, dead: false };
+    s.prev = s.body.map((b) => ({ ...b }));
+    const free = () => { for (let i = 0; i < 200; i++) { const p = { x: Math.floor(rnd(0, cols)), y: Math.floor(rnd(0, rows)) }; if (!s.body.some((b) => b.x === p.x && b.y === p.y) && !(s.coin && s.coin.x === p.x && s.coin.y === p.y)) return p; } return { x: 0, y: 0 }; };
+    s.coin = free();
+    const stepTime = () => Math.max(0.065, 0.16 - s.eaten * 0.003);
+    const turn = (dx, dy) => {
+      s.started = true;
+      const last = s.queue.length ? s.queue[s.queue.length - 1] : s.dir;
+      if ((dx === -last.x && dy === -last.y) || (dx === last.x && dy === last.y)) return;
+      if (s.queue.length < 3) s.queue.push({ x: dx, y: dy });
+    };
+    const px = (c) => ox + c.x * cell + cell / 2, py = (c) => oy + c.y * cell + cell / 2;
+    return {
+      press() { s.started = true; },
+      key(k) { const m = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0], w: [0, -1], s: [0, 1], a: [-1, 0], d: [1, 0] }[k]; if (m) turn(m[0], m[1]); },
+      pointer(x, y, down) {
+        if (!down) { s.sw = null; return; }
+        if (!s.sw) { s.sw = { x, y }; s.started = true; return; }
+        const dx = x - s.sw.x, dy = y - s.sw.y;
+        if (Math.hypot(dx, dy) > 22) { if (Math.abs(dx) > Math.abs(dy)) turn(Math.sign(dx), 0); else turn(0, Math.sign(dy)); s.sw = { x, y }; }
+      },
+      update(dt) {
+        s.t += dt;
+        if (!s.started) return;
+        if (s.gem) { s.gem.life -= dt; if (s.gem.life <= 0) s.gem = null; }
+        s.acc += dt;
+        const st = stepTime();
+        while (s.acc >= st) {
+          s.acc -= st;
+          if (s.queue.length) s.dir = s.queue.shift();
+          s.prev = s.body.map((b) => ({ ...b }));
+          const h = { x: s.body[0].x + s.dir.x, y: s.body[0].y + s.dir.y };
+          const tailFree = s.grow === 0;
+          const hitSelf = s.body.some((b, i) => b.x === h.x && b.y === h.y && !(tailFree && i === s.body.length - 1));
+          if (h.x < 0 || h.y < 0 || h.x >= cols || h.y >= rows || hitSelf) { s.dead = true; return api.die(px(s.body[0]), py(s.body[0])); }
+          s.body.unshift(h);
+          if (s.grow > 0) { s.grow--; s.prev.push({ ...s.prev[s.prev.length - 1] }); } else s.body.pop();
+          s.prev.unshift({ ...s.prev[0] });
+          if (s.prev.length > s.body.length) s.prev.length = s.body.length;
+          if (h.x === s.coin.x && h.y === s.coin.y) {
+            s.eaten++; s.grow += 1; api.add(10, px(h), py(h) - 20, '#ffd84d'); api.combo(); api.sfx('coin'); api.burst(px(h), py(h), '#ffd84d', 10);
+            s.coin = free();
+            if (s.eaten % 10 === 0) { api.floatBig('MAIS RÁPIDA! ⚡', '#7dd3fc'); api.sfx('level'); }
+            if (!s.gem && Math.random() < 0.22) s.gem = { ...free(), life: 6 };
+          }
+          if (s.gem && h.x === s.gem.x && h.y === s.gem.y) { s.grow += 2; api.add(40, px(h), py(h) - 20, '#7dd3fc'); api.sfx('chest'); api.burst(px(h), py(h), '#7dd3fc', 18); api.floatBig('JOIA! +40', '#7dd3fc'); s.gem = null; }
+        }
+      },
+      draw(ctx, t) {
+        sky(ctx, W, H, t, api.stars, '#0b1530', '#14284f', '#1d1640');
+        // tabuleiro
+        ctx.fillStyle = 'rgba(255,255,255,.05)'; ctx.beginPath(); ctx.roundRect(ox - 6, oy - 6, cols * cell + 12, rows * cell + 12, 18); ctx.fill();
+        ctx.strokeStyle = 'rgba(125,211,252,.35)'; ctx.lineWidth = 2; ctx.stroke();
+        for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) if ((x + y) % 2 === 0) { ctx.fillStyle = 'rgba(255,255,255,.035)'; ctx.fillRect(ox + x * cell, oy + y * cell, cell, cell); }
+        // moeda e joia
+        const bob = Math.sin(t * 5) * 2;
+        ctx.fillStyle = 'rgba(255,216,77,.18)'; ctx.beginPath(); ctx.arc(px(s.coin), py(s.coin), cell * 0.7 + Math.sin(t * 4) * 3, 0, 7); ctx.fill();
+        coin(ctx, px(s.coin), py(s.coin) + bob, cell * 0.38, t * 3);
+        if (s.gem) {
+          const gx = px(s.gem), gy = py(s.gem) + bob, r = cell * 0.4;
+          ctx.globalAlpha = s.gem.life < 2 ? 0.4 + Math.abs(Math.sin(t * 12)) * 0.6 : 1;
+          ctx.fillStyle = '#7dd3fc'; ctx.shadowColor = '#7dd3fc'; ctx.shadowBlur = 16; ctx.beginPath(); ctx.moveTo(gx, gy - r); ctx.lineTo(gx + r, gy - r * 0.2); ctx.lineTo(gx, gy + r); ctx.lineTo(gx - r, gy - r * 0.2); ctx.closePath(); ctx.fill(); ctx.shadowBlur = 0;
+          ctx.fillStyle = 'rgba(255,255,255,.6)'; ctx.beginPath(); ctx.moveTo(gx, gy - r); ctx.lineTo(gx + r * 0.4, gy - r * 0.2); ctx.lineTo(gx - r * 0.4, gy - r * 0.2); ctx.closePath(); ctx.fill(); ctx.globalAlpha = 1;
+        }
+        // cobra (suave entre as casas)
+        const f = s.started && !s.dead ? clamp(s.acc / stepTime(), 0, 1) : 1;
+        const pts = s.body.map((b, i) => { const p = s.prev[i] || b; return { x: ox + (p.x + (b.x - p.x) * f) * cell + cell / 2, y: oy + (p.y + (b.y - p.y) * f) * cell + cell / 2 }; });
+        const n = pts.length;
+        for (let i = n - 1; i >= 0; i--) {
+          const k = i / Math.max(1, n - 1), r = cell * (0.46 - k * 0.14);
+          const g = ctx.createRadialGradient(pts[i].x - r * 0.3, pts[i].y - r * 0.3, r * 0.1, pts[i].x, pts[i].y, r);
+          g.addColorStop(0, i % 2 ? '#b6f7c9' : '#d9fbe2'); g.addColorStop(0.6, i % 2 ? '#22c55e' : '#34d27a'); g.addColorStop(1, '#13803f');
+          ctx.fillStyle = g; ctx.beginPath(); ctx.arc(pts[i].x, pts[i].y, r, 0, 7); ctx.fill();
+          if (i < n - 1) { const a = pts[i], b = pts[i + 1]; ctx.fillStyle = '#22c55e'; ctx.beginPath(); ctx.arc((a.x + b.x) / 2, (a.y + b.y) / 2, r * 0.92, 0, 7); ctx.fill(); }
+          if (i % 3 === 1) { ctx.fillStyle = 'rgba(255,216,77,.9)'; ctx.beginPath(); ctx.arc(pts[i].x, pts[i].y, r * 0.28, 0, 7); ctx.fill(); }
+        }
+        // cabeça
+        const hd = pts[0], d = s.dir, R = cell * 0.52;
+        ctx.fillStyle = '#16a34a'; ctx.shadowColor = 'rgba(74,222,128,.7)'; ctx.shadowBlur = 14; ctx.beginPath(); ctx.arc(hd.x, hd.y, R, 0, 7); ctx.fill(); ctx.shadowBlur = 0;
+        const ex = -d.y, ey = d.x;
+        for (const sg of [-1, 1]) {
+          const x = hd.x + d.x * R * 0.3 + ex * sg * R * 0.42, y = hd.y + d.y * R * 0.3 + ey * sg * R * 0.42;
+          ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(x, y, R * 0.3, 0, 7); ctx.fill();
+          ctx.fillStyle = '#0b1530'; ctx.beginPath(); ctx.arc(x + d.x * R * 0.1, y + d.y * R * 0.1, R * 0.15, 0, 7); ctx.fill();
+        }
+        if (Math.sin(t * 6) > 0.3) { ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(hd.x + d.x * R, hd.y + d.y * R); ctx.lineTo(hd.x + d.x * R * 1.5, hd.y + d.y * R * 1.5); ctx.stroke(); }
+        ctx.fillStyle = 'rgba(255,255,255,.75)'; ctx.font = '800 14px Inter, system-ui'; ctx.textAlign = 'center';
+        ctx.fillText(`Tamanho ${n}  ·  🪙 ${s.eaten}`, W / 2, top - 22);
+        if (!s.started) api.hint('Deslize o dedo pra começar');
+      },
+    };
+  },
+};
+
+export const GAMES = { voo: VOO, torre: TORRE, quebra: QUEBRA, cidade: CIDADE, cobra: COBRA };
 
 export function runGame(key, { best = 0, sfx = () => {}, onEnd = () => '', skin, pele } = {}) {
   const def = typeof key === 'object' ? key : GAMES[key];
